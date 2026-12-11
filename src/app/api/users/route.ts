@@ -1,14 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { requireAdmin } from '@/lib/admin-session'
+import { authJson, authenticateAdmin } from '@/lib/api-auth'
 import { prisma } from '@/lib/prisma'
 
 // GET /api/users - Get all users (admins only)
 export async function GET(req: NextRequest) {
   try {
-    const session = await requireAdmin()
-    if (!session) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
-    }
+    const auth = await authenticateAdmin(req)
+    if (!auth.ok) return authJson(auth)
 
     const { searchParams } = new URL(req.url)
     const role = searchParams.get('role')
@@ -28,6 +26,7 @@ export async function GET(req: NextRequest) {
         department: true,
         isKeycloakUser: true,
         isActive: true,
+        isApiOnly: true,
         createdAt: true,
       },
       orderBy: {

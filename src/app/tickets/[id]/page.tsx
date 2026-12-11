@@ -11,10 +11,13 @@ import Link from 'next/link'
 import toast from 'react-hot-toast'
 import { format } from 'date-fns'
 import { useSocket } from '@/components/SocketProvider'
+import { useSession } from 'next-auth/react'
+import { ResolutionDetails, TicketWatchers } from '@/components/TicketWatchers'
 
 export default function TicketDetailPage() {
   const params = useParams()
   const router = useRouter()
+  const { data: session } = useSession()
   const { socket } = useSocket()
   const [ticket, setTicket] = useState<TicketWithDetails | null>(null)
   const [isLoading, setIsLoading] = useState(true)
@@ -153,7 +156,7 @@ export default function TicketDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-gray-50">
+      <div className="min-h-screen bg-gray-50 theme-surface">
         <Navbar />
         <div className="flex items-center justify-center h-96">
           <div className="text-center">
@@ -168,7 +171,7 @@ export default function TicketDetailPage() {
   if (!ticket) return null
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-gray-50 theme-surface">
       <Navbar />
       
       <main className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -206,6 +209,24 @@ export default function TicketDetailPage() {
               <p className="font-medium">{ticket.assignedTo?.name || 'Unassigned'}</p>
             </div>
           </div>
+        </div>
+
+        <div className="mb-6">
+          <ResolutionDetails
+            resolutionNote={ticket.resolutionNote}
+            resolvedAt={ticket.resolvedAt}
+            resolvedBy={ticket.resolvedBy}
+          />
+        </div>
+
+        <div className="mb-6">
+          <TicketWatchers
+            ticketId={ticket.id}
+            watchers={ticket.watchers ?? []}
+            canManage={session?.user?.id === ticket.createdById || session?.user?.role === 'ADMIN'}
+            currentUserId={session?.user?.id}
+            onChange={fetchTicket}
+          />
         </div>
 
         {/* Description */}

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { requireAdmin } from '@/lib/admin-session'
+import { authJson, authenticateAdmin } from '@/lib/api-auth'
+import { assertKeyManager } from '@/lib/api-key-admin'
 import { prisma } from '@/lib/prisma'
 import { z } from 'zod'
 import { Role } from '@/generated/prisma/client'
@@ -7,6 +8,8 @@ import { Role } from '@/generated/prisma/client'
 const updateUserSchema = z.object({
   role: z.nativeEnum(Role).optional(),
   isActive: z.boolean().optional(),
+  isApiOnly: z.boolean().optional(),
+  notifyByEmail: z.boolean().optional(),
   name: z.string().optional(),
   department: z.string().nullable().optional(),
 })
@@ -20,17 +23,17 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const session = await requireAdmin()
-    if (!session) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
-    }
+    const auth = await authenticateAdmin(req)
+    if (!auth.ok) return authJson(auth)
+    const denied = assertKeyManager(auth.principal)
+    if (denied) return NextResponse.json(denied.body, { status: denied.status })
 
     const { id } = await params
     const body = await req.json()
     const data = updateUserSchema.parse(body)
 
     // Prevent deactivating yourself
-    if (id === session.user.id && data.isActive === false) {
+    if (id === auth.principal.id && data.isActive === false) {
       return NextResponse.json(
         { error: 'Cannot deactivate your own account' },
         { status: 400 }
@@ -38,7 +41,14 @@ export async function PATCH(
     }
 
     // Prevent demoting yourself if you're the only admin
-    if (id === session.user.id && data.role && data.role !== 'ADMIN') {
+    if (id === auth.principal.id && data.isApiOnly === true) {
+      return NextResponse.json(
+        { error: 'Cannot mark your own account as API-only' },
+        { status: 400 }
+      )
+    }
+
+    if (id === auth.principal.id && data.role && data.role !== 'ADMIN') {
       const adminCount = await prisma.user.count({
         where: { role: 'ADMIN', isActive: true },
       })
@@ -62,11 +72,13 @@ export async function PATCH(
         department: true,
         isKeycloakUser: true,
         isActive: true,
+        isApiOnly: true,
+        notifyByEmail: true,
         createdAt: true,
       },
     })
 
-    console.log(`User ${user.email} updated by ${session.user.email}`)
+    console.log(`User ${user.email} updated by ${auth.principal.email}`)
 
     return NextResponse.json(user)
   } catch (error) {
@@ -93,14 +105,14 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const session = await requireAdmin()
-    if (!session) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
-    }
+    const auth = await authenticateAdmin(req)
+    if (!auth.ok) return authJson(auth)
+    const denied = assertKeyManager(auth.principal)
+    if (denied) return NextResponse.json(denied.body, { status: denied.status })
 
     const { id } = await params
     // Prevent deleting yourself
-    if (id === session.user.id) {
+    if (id === auth.principal.id) {
       return NextResponse.json(
         { error: 'Cannot delete your own account' },
         { status: 400 }

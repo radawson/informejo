@@ -16,6 +16,7 @@ export default function NewTicketPage() {
     description: '',
     category: 'OTHER' as TicketCategory,
     priority: 'MEDIUM' as TicketPriority,
+    watcherEmails: '',
   })
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -26,7 +27,16 @@ export default function NewTicketPage() {
       const res = await fetch('/api/tickets', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData),
+        body: JSON.stringify({
+          title: formData.title,
+          description: formData.description,
+          category: formData.category,
+          priority: formData.priority,
+          watcherEmails: formData.watcherEmails
+            .split(/[,\s]+/)
+            .map((email) => email.trim())
+            .filter(Boolean),
+        }),
       })
 
       if (!res.ok) {
@@ -46,7 +56,7 @@ export default function NewTicketPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-gray-50 theme-surface">
       <Navbar />
       
       <main className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -114,6 +124,21 @@ export default function NewTicketPage() {
                   <option value="CRITICAL">Critical</option>
                 </select>
               </div>
+            </div>
+
+            <div>
+              <label htmlFor="watchers" className="block text-sm font-medium text-gray-700 mb-1">
+                Watchers
+              </label>
+              <input
+                id="watchers"
+                type="text"
+                className="input"
+                value={formData.watcherEmails}
+                onChange={(e) => setFormData({ ...formData, watcherEmails: e.target.value })}
+                placeholder="teammate@example.com, other@example.com"
+              />
+              <p className="mt-1 text-xs text-gray-500">Optional emails, separated by commas. Watchers can read this ticket and are notified of updates.</p>
             </div>
 
             <div>

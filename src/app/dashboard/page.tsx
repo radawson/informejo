@@ -10,6 +10,7 @@ import { Ticket as TicketIcon, Clock, CheckCircle, XCircle, AlertCircle, Plus } 
 import Link from 'next/link'
 import toast from 'react-hot-toast'
 import { useSocket } from '@/components/SocketProvider'
+import { ticketsFromResponse } from '@/lib/ticket-response'
 
 interface VersionInfo {
   version: string
@@ -28,7 +29,7 @@ export default function DashboardPage() {
     try {
       const [statsRes, ticketsRes, versionRes] = await Promise.all([
         fetch('/api/stats'),
-        fetch('/api/tickets'),
+        fetch('/api/tickets?limit=1000'),
         fetch('/api/version'),
       ])
 
@@ -38,7 +39,7 @@ export default function DashboardPage() {
       }
 
       if (ticketsRes.ok) {
-        const ticketsData = await ticketsRes.json()
+        const ticketsData = ticketsFromResponse<Ticket>(await ticketsRes.json())
         setRecentTickets(ticketsData.slice(0, 5))
       }
 

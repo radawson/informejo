@@ -1,8 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { requireAdmin } from '@/lib/admin-session'
+import { z } from 'zod'
+import { authJson, authenticateAdmin } from '@/lib/api-auth'
+import { assertKeyManager } from '@/lib/api-key-admin'
 import { prisma } from '@/lib/prisma'
 import { deriveAccountMetadata } from '@/lib/keycloak-user-link'
 import { Role, Prisma } from '@/generated/prisma/client'
+import { isReservedSystemEmail } from '@/lib/system-user'
+
+const createApiUserSchema = z.object({
+  name: z.string().min(1).max(120),
+  email: z.string().email(),
+  role: z.enum(['USER', 'ADMIN']),
+  department: z.string().max(120).optional(),
+  isApiOnly: z.literal(true),
+  notifyByEmail: z.boolean().optional(),
+})
 
 /**
  * GET /api/admin/users
@@ -10,10 +22,8 @@ import { Role, Prisma } from '@/generated/prisma/client'
  */
 export async function GET(req: NextRequest) {
   try {
-    const session = await requireAdmin()
-    if (!session) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
-    }
+    const auth = await authenticateAdmin(req)
+    if (!auth.ok) return authJson(auth)
 
     const { searchParams } = new URL(req.url)
     const search = searchParams.get('search') || ''
@@ -43,6 +53,8 @@ export async function GET(req: NextRequest) {
         department: true,
         isKeycloakUser: true,
         isActive: true,
+        isApiOnly: true,
+        notifyByEmail: true,
         password: true,
         createdAt: true,
         _count: {
@@ -80,5 +92,65 @@ export async function GET(req: NextRequest) {
       { error: 'Internal server error' },
       { status: 500 }
     )
+  }
+}
+
+/**
+ * POST /api/admin/users
+ * Create an API-only service user (no password, no interactive login).
+ */
+export async function POST(req: NextRequest) {
+  try {
+    const auth = await authenticateAdmin(req)
+    if (!auth.ok) return authJson(auth)
+    const denied = assertKeyManager(auth.principal)
+    if (denied) return NextResponse.json(denied.body, { status: denied.status })
+
+    const body = await req.json()
+    const data = createApiUserSchema.parse(body)
+    const email = data.email.trim().toLowerCase()
+    if (isReservedSystemEmail(email)) {
+      return NextResponse.json({ error: 'This email address cannot be used' }, { status: 400 })
+    }
+
+    const existing = await prisma.user.findFirst({
+      where: { email: { equals: email, mode: 'insensitive' } },
+    })
+    if (existing) {
+      return NextResponse.json({ error: 'User already exists' }, { status: 400 })
+    }
+
+    const user = await prisma.user.create({
+      data: {
+        email,
+        name: data.name,
+        role: data.role,
+        department: data.department,
+        password: null,
+        isKeycloakUser: false,
+        isApiOnly: true,
+        isActive: true,
+        notifyByEmail: data.notifyByEmail ?? false,
+      },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        role: true,
+        department: true,
+        isApiOnly: true,
+        notifyByEmail: true,
+        isActive: true,
+        createdAt: true,
+      },
+    })
+
+    return NextResponse.json(user, { status: 201 })
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      return NextResponse.json({ error: 'Invalid input', details: error.issues }, { status: 400 })
+    }
+    console.error('Error creating API user:', error)
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
 }

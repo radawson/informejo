@@ -39,11 +39,8 @@ export async function resolveSessionUser(): Promise<ResolvedSession | null> {
     }
   }
 
-  if (!dbUser || !dbUser.isActive) {
-    if (dbUser && !dbUser.isActive) {
-      return null
-    }
-    if (!dbUser) return null
+  if (!dbUser || !dbUser.isActive || dbUser.isApiOnly) {
+    return null
   }
 
   return {

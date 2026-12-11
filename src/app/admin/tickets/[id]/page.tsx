@@ -12,6 +12,7 @@ import Link from 'next/link'
 import toast from 'react-hot-toast'
 import { format } from 'date-fns'
 import { useSocket } from '@/components/SocketProvider'
+import { ResolutionDetails, TicketWatchers } from '@/components/TicketWatchers'
 
 export default function AdminTicketDetailPage() {
   const params = useParams()
@@ -34,6 +35,7 @@ export default function AdminTicketDetailPage() {
     status: '' as TicketStatus,
     priority: '' as TicketPriority,
     assignedToId: '',
+    resolutionNote: '',
   })
 
   const fetchTicket = async () => {
@@ -46,6 +48,7 @@ export default function AdminTicketDetailPage() {
           status: data.status,
           priority: data.priority,
           assignedToId: data.assignedToId || '',
+          resolutionNote: data.resolutionNote || '',
         })
       } else if (res.status === 404) {
         toast.error('Ticket not found')
@@ -89,6 +92,7 @@ export default function AdminTicketDetailPage() {
           status: updatedTicket.status,
           priority: updatedTicket.priority,
           assignedToId: updatedTicket.assignedToId || '',
+          resolutionNote: updatedTicket.resolutionNote || '',
         })
       }
     })
@@ -141,6 +145,7 @@ export default function AdminTicketDetailPage() {
           status: formData.status,
           priority: formData.priority,
           assignedToId: formData.assignedToId || null,
+          resolutionNote: formData.resolutionNote || null,
         }),
       })
 
@@ -243,7 +248,7 @@ export default function AdminTicketDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-gray-50">
+      <div className="min-h-screen bg-gray-50 theme-surface">
         <Navbar />
         <div className="flex items-center justify-center h-96">
           <div className="text-center">
@@ -258,7 +263,7 @@ export default function AdminTicketDetailPage() {
   if (!ticket) return null
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-gray-50 theme-surface">
       <Navbar />
       
       <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -328,6 +333,20 @@ export default function AdminTicketDetailPage() {
                 </div>
               )}
             </div>
+
+            <ResolutionDetails
+              resolutionNote={ticket.resolutionNote}
+              resolvedAt={ticket.resolvedAt}
+              resolvedBy={ticket.resolvedBy}
+            />
+
+            <TicketWatchers
+              ticketId={ticket.id}
+              watchers={ticket.watchers ?? []}
+              canManage
+              currentUserId={session?.user?.id}
+              onChange={fetchTicket}
+            />
 
             {/* Description */}
             <div className="card">
@@ -512,6 +531,20 @@ export default function AdminTicketDetailPage() {
                   </select>
                 </div>
 
+                {(formData.status === 'RESOLVED' || formData.status === 'CLOSED') && (
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Resolution note</label>
+                    <textarea
+                      className="input resize-none"
+                      rows={4}
+                      value={formData.resolutionNote}
+                      onChange={(e) => setFormData({ ...formData, resolutionNote: e.target.value })}
+                      disabled={!editMode}
+                      placeholder="What fixed this ticket?"
+                    />
+                  </div>
+                )}
+
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Assign To</label>
                   <select
@@ -548,6 +581,7 @@ export default function AdminTicketDetailPage() {
                             status: ticket.status,
                             priority: ticket.priority,
                             assignedToId: ticket.assignedToId || '',
+                            resolutionNote: ticket.resolutionNote || '',
                           })
                         }}
                         className="btn btn-secondary flex-1"

@@ -8,6 +8,7 @@ import { Ticket, TicketStatus, TicketPriority } from '@/types'
 import { Filter, Search } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { useSocket } from '@/components/SocketProvider'
+import { ticketsFromResponse } from '@/lib/ticket-response'
 
 function TicketsContent() {
   const searchParams = useSearchParams()
@@ -22,9 +23,9 @@ function TicketsContent() {
 
   const fetchTickets = async () => {
     try {
-      const res = await fetch('/api/tickets')
+      const res = await fetch('/api/tickets?limit=1000')
       if (res.ok) {
-        const data = await res.json()
+        const data = ticketsFromResponse<Ticket>(await res.json())
         setTickets(data)
         setFilteredTickets(data)
       } else {

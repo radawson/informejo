@@ -1,5 +1,14 @@
 import nodemailer from 'nodemailer'
 import { Ticket, User, Comment } from '@/types'
+import { shouldEmailUser } from './notifications'
+
+function escapeHtml(value: string) {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
 
 const transporter = nodemailer.createTransport({
   host: process.env.SMTP_HOST,
@@ -14,6 +23,7 @@ const transporter = nodemailer.createTransport({
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'
 
 export async function sendTicketCreatedEmail(ticket: Ticket, user: User, magicLink?: string) {
+  if (!shouldEmailUser(user)) return
   // Determine the view link based on user type
   const viewLink = magicLink || `${APP_URL}/tickets/${ticket.id}`
   const isGuest = user.role === 'GUEST'
@@ -53,6 +63,7 @@ export async function sendTicketCreatedEmail(ticket: Ticket, user: User, magicLi
 
 export async function sendNewTicketNotificationToAdmins(ticket: Ticket, creator: User, admins: User[]) {
   for (const admin of admins) {
+    if (!shouldEmailUser(admin)) continue
     const mailOptions = {
       from: process.env.SMTP_FROM,
       to: admin.email,
@@ -84,6 +95,7 @@ export async function sendNewTicketNotificationToAdmins(ticket: Ticket, creator:
 }
 
 export async function sendTicketAssignedEmail(ticket: Ticket, assignedTo: User) {
+  if (!shouldEmailUser(assignedTo)) return
   const mailOptions = {
     from: process.env.SMTP_FROM,
     to: assignedTo.email,
@@ -111,6 +123,10 @@ export async function sendTicketAssignedEmail(ticket: Ticket, assignedTo: User) 
 }
 
 export async function sendTicketStatusUpdateEmail(ticket: Ticket, user: User, oldStatus: string, newStatus: string) {
+  if (!shouldEmailUser(user)) return
+  const resolution = ticket.resolutionNote
+    ? `<p><strong>Resolution:</strong> ${escapeHtml(ticket.resolutionNote)}</p>`
+    : ''
   const mailOptions = {
     from: process.env.SMTP_FROM,
     to: user.email,
@@ -124,7 +140,8 @@ export async function sendTicketStatusUpdateEmail(ticket: Ticket, user: User, ol
         <p><strong>Ticket ID:</strong> ${ticket.id}</p>
         <p><strong>Title:</strong> ${ticket.title}</p>
         <p><strong>Status Changed:</strong> ${oldStatus} → ${newStatus}</p>
-        ${ticket.assignedTo ? `<p><strong>Assigned To:</strong> ${ticket.assignedTo.name}</p>` : ''}
+        ${ticket.assignedTo ? `<p><strong>Assigned To:</strong> ${escapeHtml(ticket.assignedTo.name)}</p>` : ''}
+        ${resolution}
       </div>
       <p><a href="${APP_URL}/tickets/${ticket.id}" style="background-color: #3b82f6; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px; display: inline-block;">View Ticket</a></p>
     `,
@@ -138,6 +155,7 @@ export async function sendTicketStatusUpdateEmail(ticket: Ticket, user: User, ol
 }
 
 export async function sendNewCommentEmail(ticket: Ticket, comment: Comment, recipient: User, commenter: User) {
+  if (!shouldEmailUser(recipient)) return
   // Don't send email if recipient is the commenter
   if (recipient.id === commenter.id) return
 
@@ -164,6 +182,52 @@ export async function sendNewCommentEmail(ticket: Ticket, comment: Comment, reci
     await transporter.sendMail(mailOptions)
   } catch (error) {
     console.error('Error sending comment email:', error)
+  }
+}
+
+export async function sendTicketUpdatedEmail(ticket: Ticket, user: User, actorName: string) {
+  if (!shouldEmailUser(user)) return
+  const mailOptions = {
+    from: process.env.SMTP_FROM,
+    to: user.email,
+    subject: `Ticket Updated: ${ticket.title}`,
+    html: `
+      <h2>A ticket you follow was updated</h2>
+      <p>Hi ${escapeHtml(user.name)},</p>
+      <p>${escapeHtml(actorName)} updated <strong>${escapeHtml(ticket.title)}</strong>.</p>
+      <p><strong>Status:</strong> ${escapeHtml(ticket.status)}</p>
+      ${ticket.resolutionNote ? `<p><strong>Resolution:</strong> ${escapeHtml(ticket.resolutionNote)}</p>` : ''}
+      <p><a href="${APP_URL}/tickets/${ticket.id}" style="background-color: #3b82f6; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px; display: inline-block;">View Ticket</a></p>
+    `,
+  }
+
+  try {
+    await transporter.sendMail(mailOptions)
+  } catch (error) {
+    console.error('Error sending ticket update email:', error)
+  }
+}
+
+export async function sendWatcherAddedEmail(ticket: Ticket, user: User) {
+  if (!shouldEmailUser(user)) return
+  const mailOptions = {
+    from: process.env.SMTP_FROM,
+    to: user.email,
+    subject: `You are watching: ${ticket.title}`,
+    html: `
+      <h2>You were added as a watcher</h2>
+      <p>Hi ${escapeHtml(user.name)},</p>
+      <p>You will be notified about updates to <strong>${escapeHtml(ticket.title)}</strong>.</p>
+      <p><strong>Status:</strong> ${escapeHtml(ticket.status)}</p>
+      <p><strong>Priority:</strong> ${escapeHtml(ticket.priority)}</p>
+      <p><a href="${APP_URL}/tickets/${ticket.id}" style="background-color: #3b82f6; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px; display: inline-block;">View Ticket</a></p>
+    `,
+  }
+
+  try {
+    await transporter.sendMail(mailOptions)
+  } catch (error) {
+    console.error('Error sending watcher email:', error)
   }
 }
 

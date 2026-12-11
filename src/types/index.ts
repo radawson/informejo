@@ -9,6 +9,8 @@ export interface User {
   role: Role
   department?: string | null
   isKeycloakUser: boolean
+  isApiOnly?: boolean
+  notifyByEmail?: boolean
   createdAt: Date
   updatedAt: Date
 }
@@ -22,9 +24,16 @@ export interface Ticket {
   category: TicketCategory
   createdById: string
   assignedToId?: string | null
+  source?: string | null
+  externalRef?: string | null
+  metadata?: unknown
+  resolutionNote?: string | null
   createdAt: Date
   updatedAt: Date
   resolvedAt?: Date | null
+  resolvedById?: string | null
+  resolvedBy?: User | null
+  watchers?: User[]
   createdBy?: User
   assignedTo?: User | null
   comments?: Comment[]
