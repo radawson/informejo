@@ -10,6 +10,7 @@ import {
   forbiddenUpdateFields,
   parseTicketListParams,
   resolutionFields,
+  ticketChangeFlags,
 } from './ticket-access'
 import {
   collectCommentRecipients,
@@ -145,7 +146,7 @@ function publicUser(user: {
   }
 }
 
-function serializeTicket(ticket: any, principal: Principal, includeThread: boolean) {
+function serializeTicket(ticket: any, principal: Principal, includeThread: boolean, showInternal = principal.role === Role.ADMIN) {
   const watchers = (ticket.watchers ?? [])
     .map((watcher: { user: Parameters<typeof publicUser>[0] }) => publicUser(watcher.user))
     .filter(Boolean)
@@ -176,7 +177,7 @@ function serializeTicket(ticket: any, principal: Principal, includeThread: boole
   if (ticket._count) body._count = ticket._count
   if (includeThread) {
     const comments = (ticket.comments ?? []).filter(
-      (comment: { isInternal: boolean }) => principal.role === Role.ADMIN || !comment.isInternal
+      (comment: { isInternal: boolean }) => showInternal || !comment.isInternal
     )
     body.comments = comments.map((comment: any) => ({
       id: comment.id,
@@ -379,7 +380,7 @@ export async function createTicket(principal: Principal, raw: unknown): Promise<
       await sendWatcherAddedEmail(serialized as any, watcher as any)
     }
 
-    emitToAll(SocketEvents.TICKET_CREATED, serialized)
+    emitToAll(SocketEvents.TICKET_CREATED, serializeTicket(ticket, principal, true, false))
     return { status: 201, body: serialized }
   } catch (error) {
     const parsed = invalid(error)
@@ -446,44 +447,42 @@ export async function updateTicket(principal: Principal, id: string, raw: unknow
     })
 
     const serialized = serializeTicket(updated, principal, true)
-    if (data.status && data.status !== existing.status) {
+    const broadcast = serializeTicket(updated, principal, true, false)
+    const changes = ticketChangeFlags(existing, data)
+    if (changes.statusChanged && data.status) {
       await sendTicketStatusUpdateEmail(serialized as any, updated.createdBy as any, existing.status, data.status)
       if (updated.assignedTo && updated.assignedTo.id !== updated.createdBy.id) {
         await sendTicketStatusUpdateEmail(serialized as any, updated.assignedTo as any, existing.status, data.status)
       }
-    } else if (
-      data.priority !== undefined ||
-      data.title !== undefined ||
-      data.description !== undefined ||
-      data.resolutionNote !== undefined
-    ) {
+    } else if (changes.contentChanged) {
       await sendTicketUpdatedEmail(serialized as any, updated.createdBy as any, principal.name)
       if (updated.assignedTo && updated.assignedTo.id !== updated.createdBy.id) {
         await sendTicketUpdatedEmail(serialized as any, updated.assignedTo as any, principal.name)
       }
     }
 
-    if (data.assignedToId !== undefined && data.assignedToId !== existing.assignedToId && updated.assignedTo) {
+    if (changes.assigneeChanged && updated.assignedTo) {
       await sendTicketAssignedEmail(serialized as any, updated.assignedTo as any)
     }
 
-    const watcherRecipients = collectWatcherUpdateRecipients({
-      actorId: principal.id,
-      createdById: updated.createdById,
-      assignedToId: updated.assignedToId,
-      watchers: updated.watchers.map((watcher) => watcher.user),
-    })
-    const statusChanged = Boolean(data.status && data.status !== existing.status)
-    for (const watcher of watcherRecipients) {
-      if (statusChanged && data.status) {
-        await sendTicketStatusUpdateEmail(serialized as any, watcher as any, existing.status, data.status)
-      } else {
-        await sendTicketUpdatedEmail(serialized as any, watcher as any, principal.name)
+    if (changes.notifyWatchers) {
+      const watcherRecipients = collectWatcherUpdateRecipients({
+        actorId: principal.id,
+        createdById: updated.createdById,
+        assignedToId: updated.assignedToId,
+        watchers: updated.watchers.map((watcher) => watcher.user),
+      })
+      for (const watcher of watcherRecipients) {
+        if (changes.statusChanged && data.status) {
+          await sendTicketStatusUpdateEmail(serialized as any, watcher as any, existing.status, data.status)
+        } else {
+          await sendTicketUpdatedEmail(serialized as any, watcher as any, principal.name)
+        }
       }
     }
 
-    emitToAll(SocketEvents.TICKET_UPDATED, serialized)
-    emitToTicket(id, SocketEvents.TICKET_UPDATED, serialized)
+    emitToAll(SocketEvents.TICKET_UPDATED, broadcast)
+    emitToTicket(id, SocketEvents.TICKET_UPDATED, broadcast)
     return { status: 200, body: serialized }
   } catch (error) {
     const parsed = invalid(error)
@@ -539,7 +538,11 @@ export async function addComment(principal: Principal, id: string, raw: unknown)
       createdAt: comment.createdAt,
       user: publicUser(comment.user),
     }
-    emitToTicket(id, SocketEvents.COMMENT_ADDED, payload)
+    emitToTicket(
+      id,
+      SocketEvents.COMMENT_ADDED,
+      isInternal ? { ticketId: id, isInternal: true } : payload
+    )
     return { status: 201, body: payload }
   } catch (error) {
     const parsed = invalid(error)
@@ -599,7 +602,7 @@ export async function addWatchers(principal: Principal, id: string, raw: unknown
     for (const watcher of recipients) {
       await sendWatcherAddedEmail(serialized as any, watcher as any)
     }
-    emitToTicket(id, SocketEvents.TICKET_UPDATED, serialized)
+    emitToTicket(id, SocketEvents.TICKET_UPDATED, serializeTicket(fresh, principal, true, false))
     return { status: 201, body: { watchers: serialized.watchers } }
   } catch (error) {
     const parsed = invalid(error)
@@ -621,7 +624,7 @@ export async function removeWatcher(principal: Principal, id: string, userId: st
   const fresh = await loadTicket(id)
   if (!fresh) return { status: 500, body: { error: 'Internal server error' } }
   const serialized = serializeTicket(fresh, principal, true)
-  emitToTicket(id, SocketEvents.TICKET_UPDATED, serialized)
+  emitToTicket(id, SocketEvents.TICKET_UPDATED, serializeTicket(fresh, principal, true, false))
   return { status: 200, body: { watchers: serialized.watchers } }
 }
 

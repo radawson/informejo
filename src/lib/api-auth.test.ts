@@ -16,7 +16,7 @@ import { NextRequest } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { prisma } from './prisma'
 import { hashApiKey } from './api-keys'
-import { authenticateRequest } from './api-auth'
+import { authenticateRequest, userDirectoryDenied } from './api-auth'
 import { GET } from '@/app/api/tickets/route'
 
 const getSession = getServerSession as jest.Mock
@@ -107,6 +107,24 @@ it('keeps the NextAuth session path when no bearer token is sent', async () => {
   expect(result.principal.authMethod).toBe('session')
   expect(result.principal.id).toBe('user-1')
   expect(findKey).not.toHaveBeenCalled()
+})
+
+it('blocks scoped admin keys from the user directory', () => {
+  const scoped = {
+    id: 'admin-1',
+    email: 'admin@techopsgroup.com',
+    name: 'Admin',
+    role: 'ADMIN' as const,
+    department: null,
+    isKeycloakUser: false,
+    isApiOnly: true,
+    isActive: true,
+    scopes: ['tickets:read' as const],
+    authMethod: 'api-key' as const,
+  }
+  expect(userDirectoryDenied(scoped)?.status).toBe(403)
+  expect(userDirectoryDenied({ ...scoped, scopes: null })).toBeNull()
+  expect(userDirectoryDenied({ ...scoped, scopes: null, authMethod: 'session' })).toBeNull()
 })
 
 it('returns 401 from the ticket list when the caller is anonymous', async () => {

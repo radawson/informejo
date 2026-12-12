@@ -37,7 +37,8 @@ jest.mock('@/lib/socketio-server', () => ({
 
 import { Role } from '@/generated/prisma/client'
 import { prisma } from './prisma'
-import { sendNewCommentEmail, sendTicketStatusUpdateEmail, sendWatcherAddedEmail } from './email'
+import { sendNewCommentEmail, sendTicketStatusUpdateEmail, sendTicketUpdatedEmail, sendWatcherAddedEmail } from './email'
+import { emitToAll, emitToTicket } from './socketio-server'
 import type { Principal } from './api-auth'
 import { addComment, createTicket, getTicket, updateTicket } from './tickets-api'
 
@@ -152,8 +153,10 @@ beforeEach(() => {
   })
   findUnique.mockImplementation(async () => stored)
   update.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => {
+    const previousComments = stored?.comments ?? []
     stored = ticketFrom({ ...stored, ...data, watchers: undefined }, {
       watchers: stored?.watchers ?? [],
+      comments: previousComments,
       resolvedBy: data.resolvedById ? people[String(data.resolvedById)] ?? null : stored?.resolvedBy ?? null,
       _count: stored?._count,
     })
@@ -220,4 +223,57 @@ it('creates, comments, and resolves a ticket while notifying only deliverable wa
   expect(statusRecipients).toEqual(expect.arrayContaining([creator.id, watcher.id]))
   expect(statusRecipients).not.toContain(apiOnlyWatcher.id)
   expect(statusRecipients.filter((id) => id === creator.id)).toHaveLength(1)
+})
+
+it('skips watcher mail for metadata-only updates and keeps internal notes off the socket', async () => {
+  const admin = principal(
+    { ...creator, id: 'admin-1', email: 'admin@techopsgroup.com', name: 'Admin', isApiOnly: true, role: Role.ADMIN },
+    Role.ADMIN
+  )
+  await createTicket(admin, {
+    title: 'VPN is down',
+    description: 'The office VPN stopped accepting connections.',
+    watcherIds: [watcher.id],
+  })
+  jest.clearAllMocks()
+
+  const quiet = await updateTicket(admin, 'ticket-1', { metadata: { sync: true }, title: 'VPN is down' })
+  expect(quiet.status).toBe(200)
+  expect(sendTicketUpdatedEmail).not.toHaveBeenCalled()
+  expect(sendTicketStatusUpdateEmail).not.toHaveBeenCalled()
+
+  jest.clearAllMocks()
+  ;(stored as { comments: unknown[] }).comments = [
+    {
+      id: 'c-public',
+      content: 'public',
+      isInternal: false,
+      ticketId: 'ticket-1',
+      userId: 'admin-1',
+      createdAt: new Date('2026-12-11T01:00:00Z'),
+      user: creator,
+    },
+    {
+      id: 'c-secret',
+      content: 'secret note',
+      isInternal: true,
+      ticketId: 'ticket-1',
+      userId: 'admin-1',
+      createdAt: new Date('2026-12-11T01:01:00Z'),
+      user: creator,
+    },
+  ]
+  const renamed = await updateTicket(admin, 'ticket-1', { title: 'VPN is still down' })
+  expect(renamed.status).toBe(200)
+  const httpComments = (renamed.body as { comments: { id: string }[] }).comments.map((comment) => comment.id)
+  expect(httpComments).toEqual(expect.arrayContaining(['c-secret', 'c-public']))
+  const broadcast = (emitToAll as jest.Mock).mock.calls.find((call) => call[0] === 'ticket:updated')?.[1]
+  expect(broadcast.comments.map((comment: { id: string }) => comment.id)).toEqual(['c-public'])
+  expect(JSON.stringify(broadcast)).not.toContain('secret note')
+  expect(emitToTicket).toHaveBeenCalledWith('ticket-1', 'ticket:updated', broadcast)
+
+  const internal = await addComment(admin, 'ticket-1', { content: 'secret note', isInternal: true })
+  expect(internal.status).toBe(201)
+  expect(internal.body).toEqual(expect.objectContaining({ content: 'secret note', isInternal: true }))
+  expect(emitToTicket).toHaveBeenCalledWith('ticket-1', 'comment:added', { ticketId: 'ticket-1', isInternal: true })
 })

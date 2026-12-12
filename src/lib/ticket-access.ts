@@ -45,6 +45,39 @@ export function canManageTicket(
   return principal.role === Role.ADMIN || ticket.createdById === principal.id
 }
 
+export function ticketChangeFlags(
+  existing: {
+    status: string
+    priority: string
+    title: string
+    description: string
+    resolutionNote?: string | null
+    assignedToId?: string | null
+  },
+  data: {
+    status?: string
+    priority?: string
+    title?: string
+    description?: string
+    resolutionNote?: string | null
+    assignedToId?: string | null
+  }
+) {
+  const statusChanged = data.status !== undefined && data.status !== existing.status
+  const priorityChanged = data.priority !== undefined && data.priority !== existing.priority
+  const titleChanged = data.title !== undefined && data.title !== existing.title
+  const descriptionChanged = data.description !== undefined && data.description !== existing.description
+  const resolutionChanged = data.resolutionNote !== undefined && data.resolutionNote !== existing.resolutionNote
+  const assigneeChanged = data.assignedToId !== undefined && data.assignedToId !== existing.assignedToId
+  const contentChanged = priorityChanged || titleChanged || descriptionChanged || resolutionChanged
+  return {
+    statusChanged,
+    assigneeChanged,
+    contentChanged,
+    notifyWatchers: statusChanged || assigneeChanged || contentChanged,
+  }
+}
+
 export function resolutionFields(
   ticket: { status: string; resolvedAt: Date | null; resolvedById: string | null },
   nextStatus: string | undefined,

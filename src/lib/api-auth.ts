@@ -29,6 +29,22 @@ export function hasScope(principal: Principal, scope: ApiScope): boolean {
   return principal.scopes.includes(scope)
 }
 
+/** Scoped keys cannot export the user directory. Sessions and unrestricted keys can. */
+export function userDirectoryDenied(principal: Principal): AuthFailure | null {
+  if (principal.role !== Role.ADMIN) {
+    return { ok: false, status: 403, error: 'Forbidden' }
+  }
+  if (principal.scopes !== null) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Forbidden',
+      message: 'Listing users requires an unrestricted admin credential',
+    }
+  }
+  return null
+}
+
 export function canManageApiKeys(principal: Principal): boolean {
   if (principal.role !== Role.ADMIN) return false
   if (principal.authMethod === 'session') return true

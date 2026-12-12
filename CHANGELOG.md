@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Ticket watchers, list filters, pagination, and resolution metadata (`resolvedAt`, `resolvedBy`, `resolutionNote`)
 - Admin UI for API keys and API-only users, with a day/night theme toggle
 
+### Fixed
+- Ticket update mail is sent only when status, priority, title, description, assignee, or the resolution note changes
+- Scoped API keys cannot list the user directory
+- Internal notes are left out of shared ticket socket events
+
 ## [1.1.1]
 
 ### ✨ Added

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
-import { authJson, authenticateAdmin } from '@/lib/api-auth'
+import { authJson, authenticateAdmin, userDirectoryDenied } from '@/lib/api-auth'
 import { assertKeyManager } from '@/lib/api-key-admin'
 import { prisma } from '@/lib/prisma'
 import { deriveAccountMetadata } from '@/lib/keycloak-user-link'
@@ -24,6 +24,8 @@ export async function GET(req: NextRequest) {
   try {
     const auth = await authenticateAdmin(req)
     if (!auth.ok) return authJson(auth)
+    const directory = userDirectoryDenied(auth.principal)
+    if (directory) return authJson(directory)
 
     const { searchParams } = new URL(req.url)
     const search = searchParams.get('search') || ''

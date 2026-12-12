@@ -263,7 +263,7 @@ tickets/
 - `GET /api/stats` - Dashboard statistics
 
 ### Users
-- `GET /api/users` - List users (admin only, including admin API keys)
+- `GET /api/users` - List users (admin session or unrestricted admin API key)
 
 ### API keys
 Bearer API keys authenticate the same ticket routes as a NextAuth session. See [documents/API.md](./documents/API.md) for `curl` examples, scopes, API-only users, watchers, and resolution.

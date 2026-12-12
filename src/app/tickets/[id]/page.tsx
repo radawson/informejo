@@ -55,17 +55,21 @@ export default function TicketDetailPage() {
     socket.emit('join-ticket', params.id)
 
     socket.on('ticket:updated', (updatedTicket: TicketWithDetails) => {
-      if (updatedTicket.id === params.id) {
-        setTicket(updatedTicket)
-      }
+      if (updatedTicket.id !== params.id) return
+      setTicket((prev) => ({
+        ...updatedTicket,
+        comments: (updatedTicket.comments ?? prev?.comments ?? []).filter((item) => !item.isInternal),
+      }) as TicketWithDetails)
     })
 
     socket.on('comment:added', (newComment: Comment) => {
+      if (newComment.isInternal) return
       setTicket((prev) => {
         if (!prev) return prev
+        if (prev.comments.some((item) => item.id === newComment.id)) return prev
         return {
           ...prev,
-          comments: [...prev.comments, newComment as any],
+          comments: [...prev.comments, newComment as TicketWithDetails['comments'][number]],
         }
       })
     })

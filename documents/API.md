@@ -10,7 +10,7 @@ Keys are created in **Admin → API Keys**. The full secret is shown once. Infor
 
 An empty scope list means the key can do everything the user's role allows. Otherwise set `tickets:read` and/or `tickets:write`.
 
-`USER` keys only see tickets they created, are assigned, or watch. They cannot read internal comments or change status, priority, assignment, or resolution. `ADMIN` keys can triage every ticket. `GET /api/users` requires an admin key. Invalid, revoked, and expired keys return `401`.
+`USER` keys only see tickets they created, are assigned, or watch. They cannot read internal comments or change status, priority, assignment, or resolution. `ADMIN` keys can triage every ticket. `GET /api/users` and `GET /api/admin/users` require an admin session or an unrestricted admin key. A key limited to `tickets:read` or `tickets:write` receives `403`. Invalid, revoked, and expired keys return `401`.
 
 ## API-only users
 
@@ -89,7 +89,7 @@ curl -s -X POST "$BASE/api/tickets/TICKET_ID/comments" \
   -d '{"content":"Restarted the gateway.","isInternal":false}'
 ```
 
-Resolve or close in one call. The first resolve/close sets `resolvedAt` and `resolvedBy` when they are empty.
+Resolve or close in one call. The first resolve/close sets `resolvedAt` and `resolvedBy` when they are empty. Watcher, requester, and assignee mail goes out only when status, priority, title, description, assignee, or the resolution note actually changes. A metadata-only or empty update stays quiet. Internal comments are returned to admins on the HTTP response and are omitted from the shared `ticket:updated` and `comment:added` socket events.
 
 ```bash
 curl -s -X PATCH "$BASE/api/tickets/TICKET_ID" \

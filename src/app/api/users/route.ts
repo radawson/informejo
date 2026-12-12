@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { authJson, authenticateAdmin } from '@/lib/api-auth'
+import { authJson, authenticateAdmin, userDirectoryDenied } from '@/lib/api-auth'
 import { prisma } from '@/lib/prisma'
 
 // GET /api/users - Get all users (admins only)
@@ -7,6 +7,8 @@ export async function GET(req: NextRequest) {
   try {
     const auth = await authenticateAdmin(req)
     if (!auth.ok) return authJson(auth)
+    const directory = userDirectoryDenied(auth.principal)
+    if (directory) return authJson(directory)
 
     const { searchParams } = new URL(req.url)
     const role = searchParams.get('role')

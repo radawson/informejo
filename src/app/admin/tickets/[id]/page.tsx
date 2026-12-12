@@ -13,6 +13,7 @@ import toast from 'react-hot-toast'
 import { format } from 'date-fns'
 import { useSocket } from '@/components/SocketProvider'
 import { ResolutionDetails, TicketWatchers } from '@/components/TicketWatchers'
+import { mergeTicketUpdate } from '@/lib/ticket-response'
 
 export default function AdminTicketDetailPage() {
   const params = useParams()
@@ -86,23 +87,30 @@ export default function AdminTicketDetailPage() {
     socket.emit('join-ticket', params.id)
 
     socket.on('ticket:updated', (updatedTicket: TicketWithDetails) => {
-      if (updatedTicket.id === params.id) {
-        setTicket(updatedTicket)
-        setFormData({
-          status: updatedTicket.status,
-          priority: updatedTicket.priority,
-          assignedToId: updatedTicket.assignedToId || '',
-          resolutionNote: updatedTicket.resolutionNote || '',
-        })
-      }
+      if (updatedTicket.id !== params.id) return
+      setTicket((prev) => mergeTicketUpdate(prev, updatedTicket))
+      setFormData({
+        status: updatedTicket.status,
+        priority: updatedTicket.priority,
+        assignedToId: updatedTicket.assignedToId || '',
+        resolutionNote: updatedTicket.resolutionNote || '',
+      })
     })
 
     socket.on('comment:added', (newComment: Comment) => {
+      if (newComment.isInternal || !newComment.content) {
+        void fetch(`/api/tickets/${params.id}`).then(async (res) => {
+          if (!res.ok) return
+          setTicket(await res.json())
+        })
+        return
+      }
       setTicket((prev) => {
         if (!prev) return prev
+        if (prev.comments.some((item) => item.id === newComment.id)) return prev
         return {
           ...prev,
-          comments: [...prev.comments, newComment as any],
+          comments: [...prev.comments, newComment as TicketWithDetails['comments'][number]],
         }
       })
     })
@@ -177,6 +185,17 @@ export default function AdminTicketDetailPage() {
       })
 
       if (res.ok) {
+        const created = await res.json()
+        if (created?.isInternal) {
+          setTicket((prev) => {
+            if (!prev) return prev
+            if (prev.comments.some((item) => item.id === created.id)) return prev
+            return {
+              ...prev,
+              comments: [...prev.comments, created as TicketWithDetails['comments'][number]],
+            }
+          })
+        }
         setComment('')
         setIsInternal(false)
         toast.success('Comment added')

@@ -6,7 +6,9 @@ import {
   forbiddenUpdateFields,
   parseTicketListParams,
   resolutionFields,
+  ticketChangeFlags,
 } from './ticket-access'
+import { mergeTicketUpdate } from './ticket-response'
 
 function principal(role: Role, id = 'user-1'): Principal {
   return {
@@ -77,4 +79,41 @@ it('rejects invalid pagination and records resolution once', () => {
   expect(again.resolvedById).toBe('admin-1')
   expect(forbiddenUpdateFields(Role.USER, { title: 'x', status: 'CLOSED' })).toEqual(['status'])
   expect(forbiddenUpdateFields(Role.ADMIN, { status: 'CLOSED' })).toEqual([])
+})
+
+it('notifies only when a visible ticket field changes and keeps internal notes on merge', () => {
+  const existing = {
+    status: 'OPEN',
+    priority: 'MEDIUM',
+    title: 'VPN is down',
+    description: 'The office VPN stopped accepting connections.',
+    resolutionNote: null,
+    assignedToId: null,
+  }
+  expect(ticketChangeFlags(existing, {}).notifyWatchers).toBe(false)
+  expect(ticketChangeFlags(existing, { title: existing.title }).notifyWatchers).toBe(false)
+  expect(ticketChangeFlags(existing, { status: 'RESOLVED' })).toMatchObject({
+    statusChanged: true,
+    notifyWatchers: true,
+  })
+  expect(ticketChangeFlags(existing, { assignedToId: 'admin-1' }).assigneeChanged).toBe(true)
+
+  const merged = mergeTicketUpdate(
+    {
+      id: 'ticket-1',
+      comments: [
+        { id: 'public', content: 'hello', isInternal: false, createdAt: '2026-12-11T00:00:00Z' },
+        { id: 'secret', content: 'private', isInternal: true, createdAt: '2026-12-11T00:01:00Z' },
+      ],
+    },
+    {
+      id: 'ticket-1',
+      comments: [
+        { id: 'public', content: 'hello', isInternal: false, createdAt: '2026-12-11T00:00:00Z' },
+        { id: 'leaked', content: 'should drop', isInternal: true, createdAt: '2026-12-11T00:02:00Z' },
+        { id: 'later', content: 'update', isInternal: false, createdAt: '2026-12-11T00:03:00Z' },
+      ],
+    }
+  )
+  expect(merged.comments.map((comment) => comment.id)).toEqual(['public', 'secret', 'later'])
 })
