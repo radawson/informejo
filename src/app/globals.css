@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
   --color-primary-50: #eff6ff;
   --color-primary-100: #dbeafe;
@@ -18,6 +20,11 @@
   body {
     @apply bg-gray-50 text-gray-900;
   }
+}
+
+html.dark {
+  color-scheme: dark;
+  background-color: #030712;
 }
 
 @layer components {
@@ -66,5 +73,79 @@ dialog.calendar-dialog {
 
 dialog.calendar-dialog::backdrop {
   background-color: rgb(0 0 0 / 0.4);
+}
+
+/* Day/night theme. Utility classes stay as written in light mode; these rules
+   restyle shared surfaces when the html element has the dark class. */
+.dark .theme-surface {
+  background-color: #030712;
+  color: #f3f4f6;
+}
+
+.dark .theme-surface .card,
+.dark .theme-surface .bg-white,
+.dark .theme-surface .calendar-dialog {
+  background-color: #111827;
+  color: #f3f4f6;
+  border-color: #374151;
+}
+
+.dark .theme-surface .bg-gray-50,
+.dark .theme-surface .min-h-screen {
+  background-color: #030712;
+}
+
+.dark .theme-surface .bg-gray-100,
+.dark .theme-surface .hover\:bg-gray-100:hover,
+.dark .theme-surface thead.bg-gray-50 {
+  background-color: #1f2937;
+}
+
+.dark .theme-surface .bg-gray-200,
+.dark .theme-surface .btn-secondary {
+  background-color: #374151;
+  color: #f9fafb;
+}
+
+.dark .theme-surface .text-gray-900,
+.dark .theme-surface .text-gray-800 {
+  color: #f9fafb;
+}
+
+.dark .theme-surface .text-gray-700 {
+  color: #e5e7eb;
+}
+
+.dark .theme-surface .text-gray-600,
+.dark .theme-surface .text-gray-500,
+.dark .theme-surface .text-gray-400 {
+  color: #9ca3af;
+}
+
+.dark .theme-surface .border-gray-200,
+.dark .theme-surface .border-gray-300,
+.dark .theme-surface .divide-gray-200 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #374151;
+}
+
+.dark .theme-surface .input,
+.dark .theme-surface select.input,
+.dark .theme-surface textarea.input {
+  background-color: #030712;
+  color: #f9fafb;
+  border-color: #4b5563;
+}
+
+.dark .theme-surface .bg-amber-50,
+.dark .theme-surface .bg-amber-50\/80 {
+  background-color: #451a03;
+}
+
+.dark .theme-surface .bg-primary-100 {
+  background-color: #1e3a8a;
+}
+
+.dark .theme-surface .text-primary-700 {
+  color: #bfdbfe;
 }
 

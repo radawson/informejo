@@ -11,6 +11,60 @@ const { resolve } = require('path')
 const crypto = require('crypto')
 const next = require('next')
 const { Server } = require('socket.io')
+const { Pool } = require('pg')
+const { getToken } = require('next-auth/jwt')
+
+let socketPool = null
+function getSocketPool() {
+  if (!process.env.DATABASE_URL) return null
+  if (!socketPool) socketPool = new Pool({ connectionString: process.env.DATABASE_URL })
+  return socketPool
+}
+
+async function socketUserFromHandshake(socket) {
+  if (!process.env.NEXTAUTH_SECRET) return null
+  const token = await getToken({
+    req: socket.request,
+    secret: process.env.NEXTAUTH_SECRET,
+  })
+  if (!token?.id || token.isApiOnly) return null
+  const pool = getSocketPool()
+  if (!pool) return null
+  const result = await pool.query(
+    'SELECT id, role, "isActive", "isApiOnly" FROM "User" WHERE id = $1',
+    [token.id]
+  )
+  const user = result.rows[0]
+  if (!user || !user.isActive || user.isApiOnly) return null
+  return user
+}
+
+async function userCanJoinTicket(user, ticketId) {
+  if (!user || typeof ticketId !== 'string' || ticketId.length === 0) return false
+  if (user.role === 'ADMIN') {
+    const pool = getSocketPool()
+    if (!pool) return false
+    const exists = await pool.query('SELECT 1 FROM "Ticket" WHERE id = $1', [ticketId])
+    return exists.rowCount > 0
+  }
+  const pool = getSocketPool()
+  if (!pool) return false
+  const result = await pool.query(
+    `SELECT 1
+     FROM "Ticket" t
+     WHERE t.id = $1
+       AND (
+         t."createdById" = $2
+         OR t."assignedToId" = $2
+         OR EXISTS (
+           SELECT 1 FROM "TicketWatcher" w
+           WHERE w."ticketId" = t.id AND w."userId" = $2
+         )
+       )`,
+    [ticketId, user.id]
+  )
+  return result.rowCount > 0
+}
 
 if (!process.env.SCHEDULE_INTERNAL_SECRET) {
   process.env.SCHEDULE_INTERNAL_SECRET = crypto.randomBytes(32).toString('hex')
@@ -59,15 +113,43 @@ app.prepare().then(() => {
     allowEIO3: true,
   })
 
+  io.use(async (socket, next) => {
+    try {
+      const user = await socketUserFromHandshake(socket)
+      if (user) {
+        socket.data.userId = user.id
+        socket.data.role = user.role
+        socket.join(`user:${user.id}`)
+        if (user.role === 'ADMIN') socket.join('admins')
+      }
+    } catch (error) {
+      console.error('[Socket.IO] Session lookup failed:', error)
+    }
+    next()
+  })
+
   // Socket.IO connection handler
   io.on('connection', (socket) => {
     console.log(`[Socket.IO] Client connected: ${socket.id}`)
 
-    // Join ticket room
+    // Join ticket room only when the signed-in user can still read it.
     socket.on('join-ticket', (ticketId) => {
-      const room = `ticket:${ticketId}`
-      socket.join(room)
-      console.log(`[Socket.IO] Socket ${socket.id} joined ${room}`)
+      userCanJoinTicket(
+        socket.data.userId ? { id: socket.data.userId, role: socket.data.role } : null,
+        ticketId
+      )
+        .then((allowed) => {
+          if (!allowed) {
+            console.log(`[Socket.IO] Denied ${socket.data.userId || 'anonymous'} join ticket:${ticketId}`)
+            return
+          }
+          const room = `ticket:${ticketId}`
+          socket.join(room)
+          console.log(`[Socket.IO] Socket ${socket.id} joined ${room}`)
+        })
+        .catch((error) => {
+          console.error('[Socket.IO] join-ticket failed:', error)
+        })
     })
 
     // Leave ticket room

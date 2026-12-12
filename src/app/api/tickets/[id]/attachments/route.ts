@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { requireAuthenticated } from '@/lib/admin-session'
+import { authJson, authenticateRequest, requireScope } from '@/lib/api-auth'
+import { assertTicketAttachmentAccess } from '@/lib/tickets-api'
 import { prisma } from '@/lib/prisma'
 import { writeFile, mkdir } from 'fs/promises'
 import path from 'path'
@@ -14,24 +15,14 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const session = await requireAuthenticated()
-    if (!session?.user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
+    const auth = await authenticateRequest(req)
+    if (!auth.ok) return authJson(auth)
+    const scope = requireScope(auth.principal, 'tickets:write')
+    if (scope) return authJson(scope)
 
     const { id } = await params
-    const ticket = await prisma.ticket.findUnique({
-      where: { id },
-    })
-
-    if (!ticket) {
-      return NextResponse.json({ error: 'Ticket not found' }, { status: 404 })
-    }
-
-    // Users can only upload to their own tickets
-    if (session.user.role === 'USER' && ticket.createdById !== session.user.id) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
-    }
+    const access = await assertTicketAttachmentAccess(auth.principal, id)
+    if (access) return NextResponse.json(access.body, { status: access.status })
 
     const formData = await req.formData()
     const file = formData.get('file') as File
@@ -72,7 +63,7 @@ export async function POST(
         fileSize: file.size,
         mimeType: file.type,
         ticketId: id,
-        uploadedById: session.user.id,
+        uploadedById: auth.principal.id,
       },
       include: {
         uploadedBy: {

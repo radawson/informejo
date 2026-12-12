@@ -11,8 +11,12 @@ export default withAuth(
       return NextResponse.redirect(new URL('/dashboard', req.url))
     }
 
+    if (token?.isApiOnly && path !== '/login' && path !== '/register') {
+      return NextResponse.redirect(new URL('/login?error=ApiOnly', req.url))
+    }
+
     // Redirect authenticated users away from auth pages
-    if ((path === '/login' || path === '/register') && token) {
+    if ((path === '/login' || path === '/register') && token && !token.isApiOnly) {
       const redirectTo = token.role === 'ADMIN' ? '/admin/dashboard' : '/dashboard'
       return NextResponse.redirect(new URL(redirectTo, req.url))
     }
@@ -23,6 +27,10 @@ export default withAuth(
     callbacks: {
       authorized: ({ token, req }) => {
         const path = req.nextUrl.pathname
+
+        if (token?.isApiOnly) {
+          return path === '/login' || path === '/register'
+        }
         
         // Allow public routes
         const publicPaths = [

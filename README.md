@@ -263,7 +263,17 @@ tickets/
 - `GET /api/stats` - Dashboard statistics
 
 ### Users
-- `GET /api/users` - List users (admin only)
+- `GET /api/users` - List users (admin session or unrestricted admin API key)
+
+### API keys
+Bearer API keys authenticate the same ticket routes as a NextAuth session. See [documents/API.md](./documents/API.md) for `curl` examples, scopes, API-only users, watchers, and resolution.
+
+- `GET /api/admin/api-keys` - List key prefix and metadata (admin)
+- `POST /api/admin/api-keys` - Create a key; the plaintext secret is returned once
+- `DELETE /api/admin/api-keys/[id]` - Revoke a key (`?permanent=true` deletes it)
+- `POST /api/admin/users` - Create an API-only user (`isApiOnly: true`, no password)
+- `GET/POST /api/tickets/[id]/watchers` - List or add watchers
+- `DELETE /api/tickets/[id]/watchers/[userId]` - Remove a watcher
 
 ## Configuration
 

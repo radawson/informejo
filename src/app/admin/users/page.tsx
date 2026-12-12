@@ -15,8 +15,10 @@ interface UserData {
   department: string | null
   isKeycloakUser: boolean
   isActive: boolean
+  isApiOnly?: boolean
+  notifyByEmail?: boolean
   createdAt: string
-  accountSource: 'guest' | 'local' | 'sso'
+  accountSource: 'guest' | 'local' | 'sso' | 'api'
   ssoLinkStatus: 'linked' | 'pending' | 'local_only'
   userIdDisplay: string
   _count: {
@@ -46,6 +48,13 @@ export default function AdminUsersPage() {
   const [linkActivate, setLinkActivate] = useState(true)
   const [linkPreview, setLinkPreview] = useState<LinkPreview | null>(null)
   const [linkLoading, setLinkLoading] = useState(false)
+  const [apiUser, setApiUser] = useState({
+    name: '',
+    email: '',
+    role: 'USER' as 'USER' | 'ADMIN',
+    notifyByEmail: false,
+  })
+  const [creatingApiUser, setCreatingApiUser] = useState(false)
 
   const fetchUsers = async () => {
     try {
@@ -128,6 +137,49 @@ export default function AdminUsersPage() {
     }
   }
 
+  const createApiUser = async (event: React.FormEvent) => {
+    event.preventDefault()
+    setCreatingApiUser(true)
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...apiUser, isApiOnly: true }),
+      })
+      const data = await res.json()
+      if (res.ok) {
+        toast.success('API-only user created')
+        setApiUser({ name: '', email: '', role: 'USER', notifyByEmail: false })
+        fetchUsers()
+      } else {
+        toast.error(data.error || 'Failed to create user')
+      }
+    } catch {
+      toast.error('An error occurred')
+    } finally {
+      setCreatingApiUser(false)
+    }
+  }
+
+  const handleToggleApiOnly = async (userId: string, isApiOnly: boolean) => {
+    try {
+      const res = await fetch(`/api/admin/users/${userId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ isApiOnly: !isApiOnly }),
+      })
+      const data = await res.json()
+      if (res.ok) {
+        toast.success(isApiOnly ? 'Interactive login enabled' : 'User marked API-only')
+        fetchUsers()
+      } else {
+        toast.error(data.error || 'Failed to update user')
+      }
+    } catch {
+      toast.error('An error occurred')
+    }
+  }
+
   const copyUserId = async (id: string) => {
     try {
       await navigator.clipboard.writeText(id)
@@ -195,7 +247,7 @@ export default function AdminUsersPage() {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-gray-50">
+      <div className="min-h-screen bg-gray-50 theme-surface">
         <Navbar />
         <div className="flex items-center justify-center h-96">
           <div className="text-center">
@@ -217,6 +269,13 @@ export default function AdminUsersPage() {
   }
 
   const accountBadge = (user: UserData) => {
+    if (user.isApiOnly || user.accountSource === 'api') {
+      return (
+        <span className="px-2 py-1 text-xs font-medium rounded-full bg-teal-100 text-teal-900">
+          API-only
+        </span>
+      )
+    }
     if (user.accountSource === 'sso') {
       return (
         <span className="px-2 py-1 text-xs font-medium rounded-full bg-indigo-100 text-indigo-800">
@@ -239,11 +298,57 @@ export default function AdminUsersPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-gray-50 theme-surface">
       <Navbar />
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         <h1 className="text-3xl font-bold text-gray-900 mb-8">User Management</h1>
+
+        <form onSubmit={createApiUser} className="card mb-6">
+          <h2 className="text-lg font-semibold text-gray-900 mb-1">Create API-only user</h2>
+          <p className="text-sm text-gray-600 mb-4">
+            Service accounts sign in only with an API key. They have no password and cannot use the web login.
+          </p>
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+            <input
+              className="input"
+              placeholder="Name"
+              aria-label="API user name"
+              value={apiUser.name}
+              onChange={(event) => setApiUser({ ...apiUser, name: event.target.value })}
+              required
+            />
+            <input
+              className="input"
+              type="email"
+              placeholder="Email or identifier"
+              aria-label="API user email"
+              value={apiUser.email}
+              onChange={(event) => setApiUser({ ...apiUser, email: event.target.value })}
+              required
+            />
+            <select
+              className="input"
+              aria-label="API user role"
+              value={apiUser.role}
+              onChange={(event) => setApiUser({ ...apiUser, role: event.target.value as 'USER' | 'ADMIN' })}
+            >
+              <option value="USER">User</option>
+              <option value="ADMIN">Admin</option>
+            </select>
+            <button type="submit" className="btn btn-primary" disabled={creatingApiUser}>
+              {creatingApiUser ? 'Creating...' : 'Create API user'}
+            </button>
+          </div>
+          <label className="mt-3 flex items-center gap-2 text-sm text-gray-700">
+            <input
+              type="checkbox"
+              checked={apiUser.notifyByEmail}
+              onChange={(event) => setApiUser({ ...apiUser, notifyByEmail: event.target.checked })}
+            />
+            Send email notifications (off by default for API-only users)
+          </label>
+        </form>
 
         <div className="grid grid-cols-2 md:grid-cols-6 gap-4 mb-6">
           <div className="card">
@@ -414,7 +519,17 @@ export default function AdminUsersPage() {
                       </td>
                       <td className="px-4 py-4 whitespace-nowrap text-right text-sm font-medium">
                         <div className="flex justify-end gap-2">
-                          {user.ssoLinkStatus === 'pending' && (
+                          {user.id !== session?.user?.id && user.role !== 'GUEST' && (
+                            <button
+                              type="button"
+                              onClick={() => handleToggleApiOnly(user.id, Boolean(user.isApiOnly))}
+                              className="text-teal-700 hover:text-teal-900 text-xs font-medium"
+                              title={user.isApiOnly ? 'Allow interactive login' : 'Mark API-only'}
+                            >
+                              {user.isApiOnly ? 'Allow login' : 'API-only'}
+                            </button>
+                          )}
+                          {user.ssoLinkStatus === 'pending' && !user.isApiOnly && (
                             <button
                               type="button"
                               onClick={() => openLinkModal(user)}

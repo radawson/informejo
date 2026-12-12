@@ -1,275 +1,65 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { requireAdmin, requireAuthenticated } from '@/lib/admin-session'
-import { prisma } from '@/lib/prisma'
-import { z } from 'zod'
-import { TicketStatus, TicketPriority } from '@/generated/prisma/client'
-import { sendTicketStatusUpdateEmail, sendTicketAssignedEmail } from '@/lib/email'
-import { emitToTicket, emitToAll, SocketEvents } from '@/lib/socketio-server'
+import { authJson, authenticateAdmin, authenticateRequest, requireScope } from '@/lib/api-auth'
+import { deleteTicket, getTicket, updateTicket } from '@/lib/tickets-api'
 
-const updateTicketSchema = z.object({
-  title: z.string().min(5).max(200).optional(),
-  description: z.string().min(10).optional(),
-  status: z.nativeEnum(TicketStatus).optional(),
-  priority: z.nativeEnum(TicketPriority).optional(),
-  assignedToId: z.string().nullable().optional(),
-})
+type RouteContext = { params: Promise<{ id: string }> }
 
 // GET /api/tickets/[id] - Get single ticket
-export async function GET(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export async function GET(req: NextRequest, { params }: RouteContext) {
   try {
-    const session = await requireAuthenticated()
-    if (!session?.user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
+    const auth = await authenticateRequest(req)
+    if (!auth.ok) return authJson(auth)
+    const scope = requireScope(auth.principal, 'tickets:read')
+    if (scope) return authJson(scope)
 
     const { id } = await params
-    const ticket = await prisma.ticket.findUnique({
-      where: { id },
-      include: {
-        createdBy: {
-          select: {
-            id: true,
-            name: true,
-            email: true,
-            role: true,
-            department: true,
-          },
-        },
-        assignedTo: {
-          select: {
-            id: true,
-            name: true,
-            email: true,
-            role: true,
-          },
-        },
-        comments: {
-          include: {
-            user: {
-              select: {
-                id: true,
-                name: true,
-                email: true,
-                role: true,
-              },
-            },
-          },
-          orderBy: {
-            createdAt: 'asc',
-          },
-        },
-        attachments: {
-          include: {
-            uploadedBy: {
-              select: {
-                id: true,
-                name: true,
-                email: true,
-              },
-            },
-          },
-          orderBy: {
-            createdAt: 'desc',
-          },
-        },
-        scheduleRun: {
-          select: {
-            id: true,
-            scheduleId: true,
-            scheduledFor: true,
-            schedule: {
-              select: {
-                id: true,
-                title: true,
-              },
-            },
-          },
-        },
-      },
-    })
-
-    if (!ticket) {
-      return NextResponse.json({ error: 'Ticket not found' }, { status: 404 })
-    }
-
-    // Users can only view their own tickets
-    if (session.user.role === 'USER' && ticket.createdById !== session.user.id) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
-    }
-
-    // Filter out internal comments for non-admin users
-    if (session.user.role !== 'ADMIN') {
-      ticket.comments = ticket.comments.filter(comment => !comment.isInternal)
-    }
-
-    return NextResponse.json(ticket)
+    const result = await getTicket(auth.principal, id)
+    return NextResponse.json(result.body, { status: result.status })
   } catch (error) {
     console.error('Error fetching ticket:', error)
-    return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 }
-    )
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
 }
 
 // PATCH /api/tickets/[id] - Update ticket
-export async function PATCH(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export async function PATCH(req: NextRequest, { params }: RouteContext) {
   try {
-    const session = await requireAuthenticated()
-    if (!session?.user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
+    const auth = await authenticateRequest(req)
+    if (!auth.ok) return authJson(auth)
+    const scope = requireScope(auth.principal, 'tickets:write')
+    if (scope) return authJson(scope)
 
     const { id } = await params
-    const ticket = await prisma.ticket.findUnique({
-      where: { id },
-      include: {
-        createdBy: true,
-        assignedTo: true,
-      },
-    })
-
-    if (!ticket) {
-      return NextResponse.json({ error: 'Ticket not found' }, { status: 404 })
-    }
-
-    // Users can only update their own tickets (limited fields)
-    if (session.user.role === 'USER' && ticket.createdById !== session.user.id) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
-    }
-
-    const body = await req.json()
-    const data = updateTicketSchema.parse(body)
-
-    // Only admins can update status, priority, and assignment
-    if (session.user.role === 'USER') {
-      delete data.status
-      delete data.priority
-      delete data.assignedToId
-    }
-
-    const oldStatus = ticket.status
-    const oldAssignedToId = ticket.assignedToId
-
-    const updatedTicket = await prisma.ticket.update({
-      where: { id },
-      data: {
-        ...data,
-        resolvedAt: data.status === TicketStatus.RESOLVED && !ticket.resolvedAt
-          ? new Date()
-          : ticket.resolvedAt,
-      },
-      include: {
-        createdBy: true,
-        assignedTo: true,
-        comments: {
-          include: {
-            user: true,
-          },
-        },
-        attachments: {
-          include: {
-            uploadedBy: true,
-          },
-        },
-      },
-    })
-
-    // Send notifications
-    if (data.status && data.status !== oldStatus) {
-      // Notify ticket creator
-      await sendTicketStatusUpdateEmail(
-        updatedTicket,
-        ticket.createdBy,
-        oldStatus,
-        data.status
-      )
-      
-      // Notify assigned person (if different from creator)
-      if (updatedTicket.assignedTo && updatedTicket.assignedTo.id !== ticket.createdBy.id) {
-        await sendTicketStatusUpdateEmail(
-          updatedTicket,
-          updatedTicket.assignedTo,
-          oldStatus,
-          data.status
-        )
-      }
-    }
-
-    if (data.assignedToId !== undefined && data.assignedToId !== oldAssignedToId && data.assignedToId) {
-      const assignedUser = await prisma.user.findUnique({
-        where: { id: data.assignedToId },
-      })
-      if (assignedUser) {
-        await sendTicketAssignedEmail(updatedTicket, assignedUser)
-      }
-    }
-
-    // Emit socket event
-    emitToAll(SocketEvents.TICKET_UPDATED, updatedTicket)
-    emitToTicket(id, SocketEvents.TICKET_UPDATED, updatedTicket)
-
-    return NextResponse.json(updatedTicket)
+    const body = await readJson(req)
+    const result = await updateTicket(auth.principal, id, body)
+    return NextResponse.json(result.body, { status: result.status })
   } catch (error) {
-    if (error instanceof z.ZodError) {
-      return NextResponse.json(
-        { error: 'Invalid input', details: error.issues },
-        { status: 400 }
-      )
-    }
     console.error('Error updating ticket:', error)
-    return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 }
-    )
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
 }
 
 // DELETE /api/tickets/[id] - Delete ticket (admin only)
-export async function DELETE(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export async function DELETE(req: NextRequest, { params }: RouteContext) {
   try {
-    const session = await requireAdmin()
-    if (!session) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
-    }
+    const auth = await authenticateAdmin(req)
+    if (!auth.ok) return authJson(auth)
+    const scope = requireScope(auth.principal, 'tickets:write')
+    if (scope) return authJson(scope)
 
     const { id } = await params
-    
-    // Get ticket data before deletion for websocket event
-    const ticket = await prisma.ticket.findUnique({
-      where: { id },
-      include: {
-        createdBy: true,
-        assignedTo: true,
-      },
-    })
-
-    await prisma.ticket.delete({
-      where: { id },
-    })
-
-    // Emit websocket event for ticket deletion
-    if (ticket) {
-      emitToAll(SocketEvents.TICKET_DELETED, { id, ticket })
-      emitToTicket(id, SocketEvents.TICKET_DELETED, { id, ticket })
-    }
-
-    return NextResponse.json({ success: true })
+    const result = await deleteTicket(id)
+    return NextResponse.json(result.body, { status: result.status })
   } catch (error) {
     console.error('Error deleting ticket:', error)
-    return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 }
-    )
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
 }
 
+async function readJson(req: NextRequest) {
+  try {
+    return await req.json()
+  } catch {
+    return null
+  }
+}

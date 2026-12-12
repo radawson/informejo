@@ -4,7 +4,8 @@ import { signOut, useSession } from 'next-auth/react'
 import Link from 'next/link'
 import Image from 'next/image'
 import { usePathname } from 'next/navigation'
-import { LogOut, LayoutDashboard, Ticket, Shield, Users, Calendar } from 'lucide-react'
+import { LogOut, LayoutDashboard, Ticket, Shield, Users, Calendar, KeyRound } from 'lucide-react'
+import ThemeToggle from '@/components/ThemeToggle'
 
 export default function Navbar() {
   const { data: session } = useSession()
@@ -21,6 +22,7 @@ export default function Navbar() {
         { href: '/admin/tickets', label: 'All Tickets', icon: Ticket },
         { href: '/admin/calendar', label: 'Calendar', icon: Calendar },
         { href: '/admin/users', label: 'Users', icon: Users },
+        { href: '/admin/api-keys', label: 'API Keys', icon: KeyRound },
       ]
     : [
         { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -78,6 +80,7 @@ export default function Navbar() {
                 {isAdminRoute ? 'User View' : 'Admin View'}
               </Link>
             )}
+            <ThemeToggle />
             <div className="flex items-center gap-3 border-l border-gray-300 pl-4">
               <div className="text-right">
                 <p className="text-sm font-medium text-gray-900">{session.user.name}</p>

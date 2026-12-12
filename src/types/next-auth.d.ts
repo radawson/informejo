@@ -9,6 +9,7 @@ declare module 'next-auth' {
     role: Role
     department?: string | null
     isKeycloakUser: boolean
+    isApiOnly?: boolean
   }
 
   interface Session {
@@ -19,6 +20,7 @@ declare module 'next-auth' {
       role: Role
       department?: string | null
       isKeycloakUser: boolean
+      isApiOnly?: boolean
     }
   }
 }
@@ -29,6 +31,7 @@ declare module 'next-auth/jwt' {
     role: Role
     department?: string | null
     isKeycloakUser: boolean
+    isApiOnly?: boolean
   }
 }
 

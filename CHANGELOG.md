@@ -5,6 +5,23 @@ All notable changes to the Informejo project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Bearer API keys (`Authorization: Bearer inf_...`) for ticket, stats, and admin user APIs, stored as SHA-256 hashes
+- API-only users that can authenticate only with an API key
+- Ticket watchers, list filters, pagination, and resolution metadata (`resolvedAt`, `resolvedBy`, `resolutionNote`)
+- Admin UI for API keys and API-only users, with a day/night theme toggle
+
+### Fixed
+- Ticket update mail is sent only when status, priority, title, description, assignee, or the resolution note changes
+- Scoped API keys cannot list the user directory
+- Internal notes are left out of shared ticket socket events
+- API-only accounts cannot use anonymous submission or magic links
+- Ticket lists and the unassigned dashboard query the database instead of the newest 1,000 rows
+- Real-time ticket events go only to admins and people on the ticket, and a removed watcher is dropped from the room
+- Guest magic-link replies email ticket watchers
+
 ## [1.1.1]
 
 ### ✨ Added

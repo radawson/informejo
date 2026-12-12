@@ -47,19 +47,24 @@ model User {
   isKeycloakUser Boolean  @default(false)
   isActive       Boolean  @default(true)  // For deactivating users
   isSystem       Boolean  @default(false) // Hidden account that creates scheduled tickets
+  isApiOnly      Boolean  @default(false) // Service account: API keys only, no interactive login
+  notifyByEmail  Boolean  @default(true)  // API-only users default this to false at creation
   magicToken     String?  @unique         // For anonymous ticket viewing
   magicTokenExp  DateTime?                // Magic token expiration
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
   // Relations
-  createdTickets   Ticket[]     @relation("CreatedBy")
-  assignedTickets  Ticket[]     @relation("AssignedTo")
-  comments         Comment[]
-  attachments      Attachment[]
-  createdSchedules Schedule[]   @relation("ScheduleCreatedBy")
-  assignedSchedules Schedule[]  @relation("ScheduleAssignedTo")
-  calendarNotes    CalendarNote[]
+  createdTickets    Ticket[]       @relation("CreatedBy")
+  assignedTickets   Ticket[]       @relation("AssignedTo")
+  resolvedTickets   Ticket[]       @relation("ResolvedBy")
+  comments          Comment[]
+  attachments       Attachment[]
+  createdSchedules  Schedule[]     @relation("ScheduleCreatedBy")
+  assignedSchedules Schedule[]     @relation("ScheduleAssignedTo")
+  calendarNotes     CalendarNote[]
+  apiKeys           ApiKey[]
+  ticketWatches     TicketWatcher[]
 
   @@index([email])
   @@index([role])
@@ -80,20 +85,61 @@ model Ticket {
   assignedToId String?
   assignedTo   User?   @relation("AssignedTo", fields: [assignedToId], references: [id])
   
+  source         String?
+  externalRef    String?
+  metadata       Json?
+  resolutionNote String?  @db.Text
+
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
   resolvedAt  DateTime?
+
+  resolvedById String?
+  resolvedBy   User?   @relation("ResolvedBy", fields: [resolvedById], references: [id], onDelete: SetNull)
 
   // Relations
   comments    Comment[]
   attachments Attachment[]
   scheduleRun ScheduleRun?
+  watchers    TicketWatcher[]
 
   @@index([createdById])
   @@index([assignedToId])
+  @@index([resolvedById])
   @@index([status])
   @@index([priority])
   @@index([createdAt])
+  @@index([externalRef])
+}
+
+model ApiKey {
+  id         String    @id @default(uuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name       String
+  keyHash    String    @unique
+  prefix     String
+  scopes     String[]  @default([])
+  expiresAt  DateTime?
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([userId])
+  @@index([prefix])
+}
+
+model TicketWatcher {
+  id        String   @id @default(uuid())
+  ticketId  String
+  ticket    Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([ticketId, userId])
+  @@index([ticketId])
+  @@index([userId])
 }
 
 model Comment {

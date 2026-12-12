@@ -1,20 +1,28 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { requireAuthenticated } from '@/lib/admin-session'
+import { authJson, authenticateRequest, requireScope } from '@/lib/api-auth'
 import { prisma } from '@/lib/prisma'
 import { TicketStatus } from '@/generated/prisma/client'
 
 // GET /api/stats - Get dashboard statistics
 export async function GET(req: NextRequest) {
   try {
-    const session = await requireAuthenticated()
-    if (!session?.user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
+    const auth = await authenticateRequest(req)
+    if (!auth.ok) return authJson(auth)
+    const scope = requireScope(auth.principal, 'tickets:read')
+    if (scope) return authJson(scope)
 
-    const isAdmin = session.user.role === 'ADMIN'
-    const userId = session.user.id
+    const isAdmin = auth.principal.role === 'ADMIN'
+    const userId = auth.principal.id
 
-    const where = isAdmin ? {} : { createdById: userId }
+    const where = isAdmin
+      ? {}
+      : {
+          OR: [
+            { createdById: userId },
+            { assignedToId: userId },
+            { watchers: { some: { userId } } },
+          ],
+        }
 
     const [
       totalTickets,

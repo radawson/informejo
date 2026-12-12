@@ -1,11 +1,11 @@
 import { NextAuthOptions } from 'next-auth'
 import CredentialsProvider from 'next-auth/providers/credentials'
 import KeycloakProvider from 'next-auth/providers/keycloak'
-import bcrypt from 'bcryptjs'
 import { prisma } from './prisma'
 import { Role } from '@/generated/prisma/client'
 import { isReservedSystemEmail } from './system-user'
 import { KeycloakLinkError, linkKeycloakUserToDatabase } from './keycloak-user-link'
+import { authorizeCredentials } from './credentials-login'
 
 const authDebug = process.env.NODE_ENV !== 'production'
 
@@ -57,32 +57,7 @@ export const authOptions: NextAuthOptions = {
         password: { label: 'Password', type: 'password' },
       },
       async authorize(credentials) {
-        if (!credentials?.email || !credentials?.password) {
-          throw new Error('Invalid credentials')
-        }
-
-        const user = await prisma.user.findUnique({
-          where: { email: credentials.email },
-        })
-
-        if (!user || !user.password || user.isKeycloakUser || user.isSystem || isReservedSystemEmail(user.email)) {
-          throw new Error('Invalid credentials')
-        }
-
-        const isPasswordValid = await bcrypt.compare(credentials.password, user.password)
-
-        if (!isPasswordValid) {
-          throw new Error('Invalid credentials')
-        }
-
-        return {
-          id: user.id,
-          email: user.email,
-          name: user.name,
-          role: user.role,
-          department: user.department,
-          isKeycloakUser: user.isKeycloakUser,
-        }
+        return authorizeCredentials(credentials)
       },
     }),
   ],
@@ -91,6 +66,20 @@ export const authOptions: NextAuthOptions = {
       // Handle Keycloak SSO users
       if (account?.provider === 'keycloak') {
         if (isReservedSystemEmail(user.email || '')) return false
+
+        const existing = await prisma.user.findFirst({
+          where: {
+            OR: [
+              { id: user.id },
+              ...(user.email ? [{ email: { equals: user.email, mode: 'insensitive' as const } }] : []),
+            ],
+          },
+          select: { isApiOnly: true },
+        })
+        if (existing?.isApiOnly) {
+          console.error('API-only user blocked from interactive login:', user.email)
+          return false
+        }
 
         try {
           await linkKeycloakUserToDatabase({
@@ -114,13 +103,27 @@ export const authOptions: NextAuthOptions = {
       }
       return true
     },
-    async jwt({ token, user, account }) {
+    async jwt({ token, user }) {
       if (user) {
         // Use Keycloak's sub (UUID) directly as the ID
         token.id = user.id
         token.role = user.role
         token.isKeycloakUser = user.isKeycloakUser
         token.department = user.department
+      }
+      if (token.id) {
+        try {
+          const dbUser = await prisma.user.findUnique({
+            where: { id: token.id as string },
+            select: { isApiOnly: true, role: true },
+          })
+          if (dbUser) {
+            token.role = dbUser.role
+            token.isApiOnly = dbUser.isApiOnly
+          }
+        } catch (error) {
+          console.error('jwt api-only check failed:', error)
+        }
       }
       return token
     },
@@ -130,6 +133,7 @@ export const authOptions: NextAuthOptions = {
         session.user.role = token.role as Role
         session.user.isKeycloakUser = token.isKeycloakUser as boolean
         session.user.department = token.department as string | undefined
+        session.user.isApiOnly = Boolean(token.isApiOnly)
       }
       return session
     },

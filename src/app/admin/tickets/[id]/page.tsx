@@ -12,6 +12,8 @@ import Link from 'next/link'
 import toast from 'react-hot-toast'
 import { format } from 'date-fns'
 import { useSocket } from '@/components/SocketProvider'
+import { ResolutionDetails, TicketWatchers } from '@/components/TicketWatchers'
+import { mergeTicketUpdate } from '@/lib/ticket-response'
 
 export default function AdminTicketDetailPage() {
   const params = useParams()
@@ -34,6 +36,7 @@ export default function AdminTicketDetailPage() {
     status: '' as TicketStatus,
     priority: '' as TicketPriority,
     assignedToId: '',
+    resolutionNote: '',
   })
 
   const fetchTicket = async () => {
@@ -46,6 +49,7 @@ export default function AdminTicketDetailPage() {
           status: data.status,
           priority: data.priority,
           assignedToId: data.assignedToId || '',
+          resolutionNote: data.resolutionNote || '',
         })
       } else if (res.status === 404) {
         toast.error('Ticket not found')
@@ -83,22 +87,30 @@ export default function AdminTicketDetailPage() {
     socket.emit('join-ticket', params.id)
 
     socket.on('ticket:updated', (updatedTicket: TicketWithDetails) => {
-      if (updatedTicket.id === params.id) {
-        setTicket(updatedTicket)
-        setFormData({
-          status: updatedTicket.status,
-          priority: updatedTicket.priority,
-          assignedToId: updatedTicket.assignedToId || '',
-        })
-      }
+      if (updatedTicket.id !== params.id) return
+      setTicket((prev) => mergeTicketUpdate(prev, updatedTicket))
+      setFormData({
+        status: updatedTicket.status,
+        priority: updatedTicket.priority,
+        assignedToId: updatedTicket.assignedToId || '',
+        resolutionNote: updatedTicket.resolutionNote || '',
+      })
     })
 
     socket.on('comment:added', (newComment: Comment) => {
+      if (newComment.isInternal || !newComment.content) {
+        void fetch(`/api/tickets/${params.id}`).then(async (res) => {
+          if (!res.ok) return
+          setTicket(await res.json())
+        })
+        return
+      }
       setTicket((prev) => {
         if (!prev) return prev
+        if (prev.comments.some((item) => item.id === newComment.id)) return prev
         return {
           ...prev,
-          comments: [...prev.comments, newComment as any],
+          comments: [...prev.comments, newComment as TicketWithDetails['comments'][number]],
         }
       })
     })
@@ -120,12 +132,20 @@ export default function AdminTicketDetailPage() {
       }
     })
 
+    socket.on('ticket:access-revoked', (data: { id: string }) => {
+      if (data.id === params.id) {
+        toast.error('You no longer have access to this ticket')
+        router.push('/admin/tickets')
+      }
+    })
+
     return () => {
       socket.emit('leave-ticket', params.id)
       socket.off('ticket:updated')
       socket.off('ticket:deleted')
       socket.off('comment:added')
       socket.off('attachment:added')
+      socket.off('ticket:access-revoked')
     }
   }, [socket, params.id])
 
@@ -141,6 +161,7 @@ export default function AdminTicketDetailPage() {
           status: formData.status,
           priority: formData.priority,
           assignedToId: formData.assignedToId || null,
+          resolutionNote: formData.resolutionNote || null,
         }),
       })
 
@@ -172,6 +193,17 @@ export default function AdminTicketDetailPage() {
       })
 
       if (res.ok) {
+        const created = await res.json()
+        if (created?.isInternal) {
+          setTicket((prev) => {
+            if (!prev) return prev
+            if (prev.comments.some((item) => item.id === created.id)) return prev
+            return {
+              ...prev,
+              comments: [...prev.comments, created as TicketWithDetails['comments'][number]],
+            }
+          })
+        }
         setComment('')
         setIsInternal(false)
         toast.success('Comment added')
@@ -243,7 +275,7 @@ export default function AdminTicketDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-gray-50">
+      <div className="min-h-screen bg-gray-50 theme-surface">
         <Navbar />
         <div className="flex items-center justify-center h-96">
           <div className="text-center">
@@ -258,7 +290,7 @@ export default function AdminTicketDetailPage() {
   if (!ticket) return null
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-gray-50 theme-surface">
       <Navbar />
       
       <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -328,6 +360,20 @@ export default function AdminTicketDetailPage() {
                 </div>
               )}
             </div>
+
+            <ResolutionDetails
+              resolutionNote={ticket.resolutionNote}
+              resolvedAt={ticket.resolvedAt}
+              resolvedBy={ticket.resolvedBy}
+            />
+
+            <TicketWatchers
+              ticketId={ticket.id}
+              watchers={ticket.watchers ?? []}
+              canManage
+              currentUserId={session?.user?.id}
+              onChange={fetchTicket}
+            />
 
             {/* Description */}
             <div className="card">
@@ -512,6 +558,20 @@ export default function AdminTicketDetailPage() {
                   </select>
                 </div>
 
+                {(formData.status === 'RESOLVED' || formData.status === 'CLOSED') && (
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Resolution note</label>
+                    <textarea
+                      className="input resize-none"
+                      rows={4}
+                      value={formData.resolutionNote}
+                      onChange={(e) => setFormData({ ...formData, resolutionNote: e.target.value })}
+                      disabled={!editMode}
+                      placeholder="What fixed this ticket?"
+                    />
+                  </div>
+                )}
+
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Assign To</label>
                   <select
@@ -548,6 +608,7 @@ export default function AdminTicketDetailPage() {
                             status: ticket.status,
                             priority: ticket.priority,
                             assignedToId: ticket.assignedToId || '',
+                            resolutionNote: ticket.resolutionNote || '',
                           })
                         }}
                         className="btn btn-secondary flex-1"

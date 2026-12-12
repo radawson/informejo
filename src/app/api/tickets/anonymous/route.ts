@@ -7,7 +7,7 @@ import { sendTicketCreatedEmail, sendNewTicketNotificationToAdmins } from '@/lib
 import { writeFile, mkdir } from 'fs/promises'
 import path from 'path'
 import { existsSync } from 'fs'
-import { emitToAll, emitToTicket, SocketEvents } from '@/lib/socketio-server'
+import { emitToTicket, emitToTicketAudience, SocketEvents } from '@/lib/socketio-server'
 
 const MAX_FILE_SIZE = parseInt(process.env.MAX_FILE_SIZE || '10485760') // 10MB
 
@@ -47,10 +47,17 @@ export async function POST(req: NextRequest) {
       priority: ticketData.priority ? ticketData.priority as TicketPriority : undefined,
     })
 
-    // Find or create GUEST user
-    let user = await prisma.user.findUnique({
-      where: { email: data.email },
+    // Find or create GUEST user. API-only accounts never receive a magic link.
+    let user = await prisma.user.findFirst({
+      where: { email: { equals: data.email, mode: 'insensitive' } },
     })
+
+    if (user?.isApiOnly) {
+      return NextResponse.json(
+        { error: 'Forbidden', message: 'This account cannot use ticket links. Use an API key.' },
+        { status: 403 }
+      )
+    }
 
     if (!user) {
       // Create new GUEST user
@@ -182,7 +189,7 @@ export async function POST(req: NextRequest) {
       },
     })
     if (ticketWithDetails) {
-      emitToAll(SocketEvents.TICKET_CREATED, ticketWithDetails)
+      emitToTicketAudience(ticketWithDetails, SocketEvents.TICKET_CREATED, ticketWithDetails)
     }
 
     // Return response immediately, then send emails asynchronously

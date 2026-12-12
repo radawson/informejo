@@ -44,8 +44,8 @@ export async function validateMagicToken(token: string): Promise<string | null> 
       where: { magicToken: token.trim() },
     })
 
-    if (!user) {
-      console.log('No user found for magic token')
+    if (!user || user.isApiOnly) {
+      console.log('No interactive user found for magic token')
       return null
     }
 

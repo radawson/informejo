@@ -10,6 +10,7 @@ import { Ticket as TicketIcon, Clock, CheckCircle, AlertTriangle, Users, Timer }
 import Link from 'next/link'
 import toast from 'react-hot-toast'
 import { useSocket } from '@/components/SocketProvider'
+import { ticketsFromResponse } from '@/lib/ticket-response'
 
 interface VersionInfo {
   version: string
@@ -29,8 +30,8 @@ export default function AdminDashboardPage() {
     try {
       const [statsRes, unassignedRes, myTicketsRes, versionRes] = await Promise.all([
         fetch('/api/stats'),
-        fetch('/api/tickets?status=OPEN'),
-        fetch('/api/tickets?assignedToMe=true'),
+        fetch('/api/tickets?status=OPEN&unassigned=true&limit=5'),
+        fetch('/api/tickets?assignedToMe=true&limit=5'),
         fetch('/api/version'),
       ])
 
@@ -40,12 +41,12 @@ export default function AdminDashboardPage() {
       }
 
       if (unassignedRes.ok) {
-        const data = await unassignedRes.json()
-        setUnassignedTickets(data.filter((t: Ticket) => !t.assignedToId).slice(0, 5))
+        const data = ticketsFromResponse<Ticket>(await unassignedRes.json())
+        setUnassignedTickets(data)
       }
 
       if (myTicketsRes.ok) {
-        const data = await myTicketsRes.json()
+        const data = ticketsFromResponse<Ticket>(await myTicketsRes.json())
         setMyTickets(data.slice(0, 5))
       }
 

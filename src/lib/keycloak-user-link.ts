@@ -76,6 +76,20 @@ async function reassignUserForeignKeys(
   await tx.schedule.updateMany({ where: { createdById: oldId }, data: { createdById: newId } })
   await tx.schedule.updateMany({ where: { assignedToId: oldId }, data: { assignedToId: newId } })
   await tx.calendarNote.updateMany({ where: { createdById: oldId }, data: { createdById: newId } })
+  await tx.apiKey.updateMany({ where: { userId: oldId }, data: { userId: newId } })
+  await tx.ticket.updateMany({ where: { resolvedById: oldId }, data: { resolvedById: newId } })
+
+  const watches = await tx.ticketWatcher.findMany({ where: { userId: oldId } })
+  for (const watch of watches) {
+    const clash = await tx.ticketWatcher.findUnique({
+      where: { ticketId_userId: { ticketId: watch.ticketId, userId: newId } },
+    })
+    if (clash) {
+      await tx.ticketWatcher.delete({ where: { id: watch.id } })
+    } else {
+      await tx.ticketWatcher.update({ where: { id: watch.id }, data: { userId: newId } })
+    }
+  }
 
   return counts
 }
@@ -106,6 +120,8 @@ async function migrateUserToKeycloakId(
       isKeycloakUser: true,
       isActive: data.isActive,
       isSystem: false,
+      isApiOnly: oldUser.isApiOnly,
+      notifyByEmail: oldUser.notifyByEmail,
       magicToken,
       magicTokenExp,
       createdAt: oldUser.createdAt,
@@ -143,6 +159,9 @@ export async function linkKeycloakUserToDatabase(
   if (existingById) {
     if (existingById.isSystem) {
       throw new KeycloakLinkError('System user cannot use Keycloak')
+    }
+    if (existingById.isApiOnly) {
+      throw new KeycloakLinkError('API-only accounts cannot sign in with Keycloak')
     }
     const user = await prisma.user.update({
       where: { id: input.id },
@@ -187,6 +206,9 @@ export async function linkKeycloakUserToDatabase(
   if (guestUser) {
     if (guestUser.isSystem) {
       throw new KeycloakLinkError('Cannot replace system user')
+    }
+    if (guestUser.isApiOnly) {
+      throw new KeycloakLinkError('API-only accounts cannot sign in with Keycloak')
     }
 
     const isActive =
@@ -239,14 +261,19 @@ function emptyReassigned(): ReassignedCounts {
   }
 }
 
-export type AccountSource = 'guest' | 'local' | 'sso'
+export type AccountSource = 'guest' | 'local' | 'sso' | 'api'
 export type SsoLinkStatus = 'linked' | 'pending' | 'local_only'
 
 export function deriveAccountMetadata(user: {
   role: Role
   isKeycloakUser: boolean
   password: string | null
+  isApiOnly?: boolean
 }) {
+  if (user.isApiOnly) {
+    return { accountSource: 'api' as AccountSource, ssoLinkStatus: 'local_only' as SsoLinkStatus }
+  }
+
   let accountSource: AccountSource = 'local'
   if (user.isKeycloakUser) {
     accountSource = 'sso'
