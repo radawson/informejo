@@ -14,6 +14,28 @@ export function mergeTicketUpdate<T extends { comments?: MergeComment[] }>(previ
   return { ...incoming, comments: comments as T['comments'] }
 }
 
+export function ticketListQuery(input: {
+  limit?: number
+  offset?: number
+  status?: string
+  priority?: string
+  query?: string
+  assignment?: 'ALL' | 'ASSIGNED' | 'UNASSIGNED'
+  assignedToMe?: boolean
+} = {}): string {
+  const params = new URLSearchParams()
+  params.set('limit', String(input.limit ?? 50))
+  if (input.offset) params.set('offset', String(input.offset))
+  if (input.status && input.status !== 'ALL') params.set('status', input.status)
+  if (input.priority && input.priority !== 'ALL') params.set('priority', input.priority)
+  const query = input.query?.trim()
+  if (query) params.set('q', query)
+  if (input.assignment === 'UNASSIGNED') params.set('unassigned', 'true')
+  if (input.assignment === 'ASSIGNED') params.set('assigned', 'true')
+  if (input.assignedToMe) params.set('assignedToMe', 'true')
+  return `/api/tickets?${params.toString()}`
+}
+
 export function ticketsFromResponse<T>(data: unknown): T[] {
   if (Array.isArray(data)) return data as T[]
   if (data && typeof data === 'object' && 'tickets' in data) {

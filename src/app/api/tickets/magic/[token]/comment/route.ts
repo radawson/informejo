@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { validateMagicToken } from '@/lib/magic-link'
 import { z } from 'zod'
 import { sendNewCommentEmail } from '@/lib/email'
+import { collectCommentRecipients } from '@/lib/notifications'
 import { emitToTicket, SocketEvents } from '@/lib/socketio-server'
 
 const commentSchema = z.object({
@@ -39,6 +40,7 @@ export async function POST(
       include: {
         assignedTo: true,
         createdBy: true,
+        watchers: { include: { user: true } },
       },
     })
 
@@ -69,15 +71,15 @@ export async function POST(
       },
     })
 
-    // Send email notifications
-    // Notify ticket creator
-    if (ticket.createdBy.id !== userId) {
-      await sendNewCommentEmail(ticket, comment as any, ticket.createdBy, comment.user as any)
-    }
-
-    // Notify assigned admin (if different from commenter)
-    if (ticket.assignedTo && ticket.assignedTo.id !== userId) {
-      await sendNewCommentEmail(ticket, comment as any, ticket.assignedTo, comment.user as any)
+    const recipients = collectCommentRecipients({
+      actorId: userId,
+      isInternal: false,
+      createdBy: ticket.createdBy,
+      assignedTo: ticket.assignedTo,
+      watchers: ticket.watchers.map((watcher) => watcher.user),
+    })
+    for (const recipient of recipients) {
+      await sendNewCommentEmail(ticket as any, comment as any, recipient as any, comment.user as any)
     }
 
     // Emit websocket event for comment creation

@@ -8,109 +8,123 @@ import { Ticket, TicketStatus, TicketPriority } from '@/types'
 import { Filter, Search } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { useSocket } from '@/components/SocketProvider'
-import { ticketsFromResponse } from '@/lib/ticket-response'
+import { ticketListQuery, ticketsFromResponse } from '@/lib/ticket-response'
+
+const PAGE_SIZE = 50
 
 function TicketsContent() {
   const searchParams = useSearchParams()
   const { socket } = useSocket()
+  const urlFilter = searchParams.get('filter')
   const [tickets, setTickets] = useState<Ticket[]>([])
-  const [filteredTickets, setFilteredTickets] = useState<Ticket[]>([])
+  const [total, setTotal] = useState(0)
   const [isLoading, setIsLoading] = useState(true)
+  const [isLoadingMore, setIsLoadingMore] = useState(false)
+  const [hasLoaded, setHasLoaded] = useState(false)
   const [searchTerm, setSearchTerm] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<TicketStatus | 'ALL'>('ALL')
   const [priorityFilter, setPriorityFilter] = useState<TicketPriority | 'ALL'>('ALL')
-  const [assignmentFilter, setAssignmentFilter] = useState<'ALL' | 'ASSIGNED' | 'UNASSIGNED'>('ALL')
+  const [assignmentChoice, setAssignmentChoice] = useState<'ALL' | 'ASSIGNED' | 'UNASSIGNED' | null>(null)
+  const assignmentFilter =
+    assignmentChoice ?? (urlFilter === 'unassigned' ? 'UNASSIGNED' : 'ALL')
+  const assignedToMe = assignmentChoice == null && urlFilter === 'assigned-to-me'
 
-  const fetchTickets = async () => {
-    try {
-      const res = await fetch('/api/tickets?limit=1000')
-      if (res.ok) {
-        const data = ticketsFromResponse<Ticket>(await res.json())
-        setTickets(data)
-        setFilteredTickets(data)
-      } else {
-        toast.error('Failed to load tickets')
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(searchTerm.trim()), 300)
+    return () => clearTimeout(timer)
+  }, [searchTerm])
+
+  useEffect(() => {
+    let cancelled = false
+
+    const fetchTickets = async () => {
+      try {
+        const res = await fetch(
+          ticketListQuery({
+            limit: PAGE_SIZE,
+            status: statusFilter,
+            priority: priorityFilter,
+            query: debouncedSearch,
+            assignment: assignmentFilter,
+            assignedToMe,
+          })
+        )
+        if (!res.ok) {
+          if (!cancelled) toast.error('Failed to load tickets')
+          return
+        }
+        const body = await res.json()
+        if (cancelled) return
+        setTickets(ticketsFromResponse<Ticket>(body))
+        setTotal(body?.pagination?.total ?? 0)
+      } catch (error) {
+        if (!cancelled) toast.error('Failed to load tickets')
+      } finally {
+        if (!cancelled) {
+          setIsLoading(false)
+          setHasLoaded(true)
+        }
       }
+    }
+
+    setIsLoading(true)
+    fetchTickets()
+
+    if (!socket) {
+      return () => {
+        cancelled = true
+      }
+    }
+
+    const refresh = () => {
+      fetchTickets()
+    }
+    socket.on('ticket:created', refresh)
+    socket.on('ticket:updated', refresh)
+    socket.on('ticket:deleted', refresh)
+
+    return () => {
+      cancelled = true
+      socket.off('ticket:created', refresh)
+      socket.off('ticket:updated', refresh)
+      socket.off('ticket:deleted', refresh)
+    }
+  }, [socket, debouncedSearch, statusFilter, priorityFilter, assignmentFilter, assignedToMe])
+
+  const loadMore = async () => {
+    setIsLoadingMore(true)
+    try {
+      const res = await fetch(
+        ticketListQuery({
+          limit: PAGE_SIZE,
+          offset: tickets.length,
+          status: statusFilter,
+          priority: priorityFilter,
+          query: debouncedSearch,
+          assignment: assignmentFilter,
+          assignedToMe,
+        })
+      )
+      if (!res.ok) {
+        toast.error('Failed to load tickets')
+        return
+      }
+      const body = await res.json()
+      const page = ticketsFromResponse<Ticket>(body)
+      setTotal(body?.pagination?.total ?? 0)
+      setTickets((prev) => {
+        const seen = new Set(prev.map((ticket) => ticket.id))
+        return [...prev, ...page.filter((ticket) => !seen.has(ticket.id))]
+      })
     } catch (error) {
       toast.error('Failed to load tickets')
     } finally {
-      setIsLoading(false)
+      setIsLoadingMore(false)
     }
   }
 
-  useEffect(() => {
-    fetchTickets()
-  }, [])
-
-  useEffect(() => {
-    if (!socket) return
-
-    socket.on('ticket:created', (ticket: Ticket) => {
-      setTickets((prev) => [ticket, ...prev])
-      toast.success('New ticket created')
-    })
-
-    socket.on('ticket:updated', (updatedTicket: Ticket) => {
-      setTickets((prev) =>
-        prev.map((t) => (t.id === updatedTicket.id ? updatedTicket : t))
-      )
-    })
-
-    socket.on('ticket:deleted', (data: { id: string }) => {
-      setTickets((prev) => prev.filter((t) => t.id !== data.id))
-      toast.success('Ticket deleted')
-    })
-
-    return () => {
-      socket.off('ticket:created')
-      socket.off('ticket:updated')
-      socket.off('ticket:deleted')
-    }
-  }, [socket])
-
-  useEffect(() => {
-    let filtered = tickets
-
-    // Apply search filter
-    if (searchTerm) {
-      filtered = filtered.filter(
-        (ticket) =>
-          ticket.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          ticket.description.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          ticket.createdBy?.name.toLowerCase().includes(searchTerm.toLowerCase())
-      )
-    }
-
-    // Apply status filter
-    if (statusFilter !== 'ALL') {
-      filtered = filtered.filter((ticket) => ticket.status === statusFilter)
-    }
-
-    // Apply priority filter
-    if (priorityFilter !== 'ALL') {
-      filtered = filtered.filter((ticket) => ticket.priority === priorityFilter)
-    }
-
-    // Apply assignment filter
-    if (assignmentFilter === 'UNASSIGNED') {
-      filtered = filtered.filter((ticket) => !ticket.assignedToId)
-    } else if (assignmentFilter === 'ASSIGNED') {
-      filtered = filtered.filter((ticket) => ticket.assignedToId)
-    }
-
-    setFilteredTickets(filtered)
-  }, [tickets, searchTerm, statusFilter, priorityFilter, assignmentFilter])
-
-  useEffect(() => {
-    const filter = searchParams.get('filter')
-    if (filter === 'unassigned') {
-      setAssignmentFilter('UNASSIGNED')
-    } else if (filter === 'assigned-to-me') {
-      // This would require session data, handled by API
-    }
-  }, [searchParams])
-
-  if (isLoading) {
+  if (!hasLoaded && isLoading) {
     return (
       <div className="min-h-screen bg-gray-50">
         <Navbar />
@@ -175,7 +189,7 @@ function TicketsContent() {
               <select
                 className="input"
                 value={assignmentFilter}
-                onChange={(e) => setAssignmentFilter(e.target.value as any)}
+                onChange={(e) => setAssignmentChoice(e.target.value as 'ALL' | 'ASSIGNED' | 'UNASSIGNED')}
               >
                 <option value="ALL">All Tickets</option>
                 <option value="UNASSIGNED">Unassigned</option>
@@ -188,13 +202,13 @@ function TicketsContent() {
         {/* Results Summary */}
         <div className="mb-4">
           <p className="text-sm text-gray-600">
-            Showing <span className="font-medium">{filteredTickets.length}</span> of{' '}
-            <span className="font-medium">{tickets.length}</span> tickets
+            Showing <span className="font-medium">{tickets.length}</span> of{' '}
+            <span className="font-medium">{total}</span> tickets
           </p>
         </div>
 
         {/* Tickets List */}
-        {filteredTickets.length === 0 ? (
+        {tickets.length === 0 ? (
           <div className="card text-center py-12">
             <Filter className="mx-auto h-12 w-12 text-gray-400" />
             <h3 className="mt-2 text-sm font-medium text-gray-900">No tickets found</h3>
@@ -202,9 +216,16 @@ function TicketsContent() {
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4">
-            {filteredTickets.map((ticket) => (
+            {tickets.map((ticket) => (
               <TicketCard key={ticket.id} ticket={ticket} isAdmin />
             ))}
+          </div>
+        )}
+        {tickets.length < total && (
+          <div className="mt-6 text-center">
+            <button type="button" className="btn btn-secondary" onClick={loadMore} disabled={isLoadingMore}>
+              {isLoadingMore ? 'Loading…' : 'Load more'}
+            </button>
           </div>
         )}
       </main>

@@ -5,6 +5,7 @@
  */
 
 import { Server as SocketIOServer } from 'socket.io'
+import { ticketAudienceRooms, type TicketAudience } from './socket-access'
 
 /**
  * Get the global Socket.IO instance
@@ -39,6 +40,29 @@ export function emitToTicket(ticketId: string, event: string, data: any): void {
  * @param event - The event name
  * @param data - The data to emit
  */
+export function emitToTicketAudience(ticket: TicketAudience, event: string, data: any): void {
+  const io = getSocketIO()
+  if (!io) return
+  const rooms = ticketAudienceRooms(ticket)
+  io.to(rooms).emit(event, data)
+  console.log(`[Socket.IO] Emitted '${event}' to ${rooms.join(', ')}`)
+}
+
+/** Drop a user from a ticket room after their last access relationship is removed. */
+export function revokeTicketSocket(userId: string, ticketId: string): void {
+  const io = getSocketIO()
+  if (!io) return
+  const room = `ticket:${ticketId}`
+  const members = io.sockets.adapter.rooms.get(`user:${userId}`)
+  if (members) {
+    for (const socketId of members) {
+      io.sockets.sockets.get(socketId)?.leave(room)
+    }
+  }
+  io.to(`user:${userId}`).emit('ticket:access-revoked', { id: ticketId })
+  console.log(`[Socket.IO] Revoked ${userId} from ${room}`)
+}
+
 export function emitToAll(event: string, data: any): void {
   const io = getSocketIO()
   if (io) {

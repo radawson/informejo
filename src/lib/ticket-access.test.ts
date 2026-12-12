@@ -8,7 +8,7 @@ import {
   resolutionFields,
   ticketChangeFlags,
 } from './ticket-access'
-import { mergeTicketUpdate } from './ticket-response'
+import { mergeTicketUpdate, ticketListQuery } from './ticket-response'
 
 function principal(role: Role, id = 'user-1'): Principal {
   return {
@@ -116,4 +116,16 @@ it('notifies only when a visible ticket field changes and keeps internal notes o
     }
   )
   expect(merged.comments.map((comment) => comment.id)).toEqual(['public', 'secret', 'later'])
+})
+
+it('filters unassigned tickets in the database query', () => {
+  const params = parseTicketListParams(new URLSearchParams('unassigned=true&status=OPEN&limit=5'))
+  expect(params.ok).toBe(true)
+  if (!params.ok) return
+  const where = buildTicketWhere(principal(Role.ADMIN), params.value, {})
+  expect(where.status).toBe('OPEN')
+  expect(where.assignedToId).toBeNull()
+  expect(ticketListQuery({ assignment: 'UNASSIGNED', status: 'OPEN', limit: 5 })).toBe(
+    '/api/tickets?limit=5&status=OPEN&unassigned=true'
+  )
 })

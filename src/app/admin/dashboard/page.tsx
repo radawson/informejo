@@ -30,8 +30,8 @@ export default function AdminDashboardPage() {
     try {
       const [statsRes, unassignedRes, myTicketsRes, versionRes] = await Promise.all([
         fetch('/api/stats'),
-        fetch('/api/tickets?status=OPEN&limit=1000'),
-        fetch('/api/tickets?assignedToMe=true&limit=1000'),
+        fetch('/api/tickets?status=OPEN&unassigned=true&limit=5'),
+        fetch('/api/tickets?assignedToMe=true&limit=5'),
         fetch('/api/version'),
       ])
 
@@ -42,7 +42,7 @@ export default function AdminDashboardPage() {
 
       if (unassignedRes.ok) {
         const data = ticketsFromResponse<Ticket>(await unassignedRes.json())
-        setUnassignedTickets(data.filter((t: Ticket) => !t.assignedToId).slice(0, 5))
+        setUnassignedTickets(data)
       }
 
       if (myTicketsRes.ok) {

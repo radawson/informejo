@@ -26,7 +26,8 @@ import {
   sendTicketUpdatedEmail,
   sendWatcherAddedEmail,
 } from './email'
-import { emitToAll, emitToTicket, SocketEvents } from './socketio-server'
+import { emitToTicket, emitToTicketAudience, revokeTicketSocket, SocketEvents } from './socketio-server'
+import { canWatchTicketRealtime } from './socket-access'
 
 export type ApiResult = { status: number; body: unknown }
 
@@ -380,7 +381,7 @@ export async function createTicket(principal: Principal, raw: unknown): Promise<
       await sendWatcherAddedEmail(serialized as any, watcher as any)
     }
 
-    emitToAll(SocketEvents.TICKET_CREATED, serializeTicket(ticket, principal, true, false))
+    emitToTicketAudience(ticket, SocketEvents.TICKET_CREATED, serializeTicket(ticket, principal, true, false))
     return { status: 201, body: serialized }
   } catch (error) {
     const parsed = invalid(error)
@@ -465,6 +466,21 @@ export async function updateTicket(principal: Principal, id: string, raw: unknow
       await sendTicketAssignedEmail(serialized as any, updated.assignedTo as any)
     }
 
+    if (
+      existing.assignedToId &&
+      existing.assignedToId !== updated.assignedToId &&
+      !canWatchTicketRealtime(
+        { id: existing.assignedToId, role: existing.assignedTo?.role ?? 'USER' },
+        {
+          createdById: updated.createdById,
+          assignedToId: updated.assignedToId,
+          watcherIds: updated.watchers.map((watcher) => watcher.userId),
+        }
+      )
+    ) {
+      revokeTicketSocket(existing.assignedToId, id)
+    }
+
     if (changes.notifyWatchers) {
       const watcherRecipients = collectWatcherUpdateRecipients({
         actorId: principal.id,
@@ -481,8 +497,7 @@ export async function updateTicket(principal: Principal, id: string, raw: unknow
       }
     }
 
-    emitToAll(SocketEvents.TICKET_UPDATED, broadcast)
-    emitToTicket(id, SocketEvents.TICKET_UPDATED, broadcast)
+    emitToTicketAudience(updated, SocketEvents.TICKET_UPDATED, broadcast)
     return { status: 200, body: serialized }
   } catch (error) {
     const parsed = invalid(error)
@@ -494,13 +509,12 @@ export async function updateTicket(principal: Principal, id: string, raw: unknow
 export async function deleteTicket(id: string): Promise<ApiResult> {
   const ticket = await prisma.ticket.findUnique({
     where: { id },
-    include: { createdBy: true, assignedTo: true },
+    include: { watchers: { select: { userId: true } } },
   })
   if (!ticket) return { status: 404, body: { error: 'Ticket not found' } }
 
   await prisma.ticket.delete({ where: { id } })
-  emitToAll(SocketEvents.TICKET_DELETED, { id, ticket })
-  emitToTicket(id, SocketEvents.TICKET_DELETED, { id, ticket })
+  emitToTicketAudience(ticket, SocketEvents.TICKET_DELETED, { id })
   return { status: 200, body: { success: true } }
 }
 
@@ -602,7 +616,7 @@ export async function addWatchers(principal: Principal, id: string, raw: unknown
     for (const watcher of recipients) {
       await sendWatcherAddedEmail(serialized as any, watcher as any)
     }
-    emitToTicket(id, SocketEvents.TICKET_UPDATED, serializeTicket(fresh, principal, true, false))
+    emitToTicketAudience(fresh, SocketEvents.TICKET_UPDATED, serializeTicket(fresh, principal, true, false))
     return { status: 201, body: { watchers: serialized.watchers } }
   } catch (error) {
     const parsed = invalid(error)
@@ -620,11 +634,25 @@ export async function removeWatcher(principal: Principal, id: string, userId: st
     return { status: 403, body: { error: 'Forbidden' } }
   }
 
+  const removed = ticket.watchers.find((watcher) => watcher.userId === userId)
   await prisma.ticketWatcher.deleteMany({ where: { ticketId: id, userId } })
   const fresh = await loadTicket(id)
   if (!fresh) return { status: 500, body: { error: 'Internal server error' } }
+  if (
+    removed &&
+    !canWatchTicketRealtime(
+      { id: userId, role: removed.user.role },
+      {
+        createdById: fresh.createdById,
+        assignedToId: fresh.assignedToId,
+        watcherIds: fresh.watchers.map((watcher) => watcher.userId),
+      }
+    )
+  ) {
+    revokeTicketSocket(userId, id)
+  }
   const serialized = serializeTicket(fresh, principal, true)
-  emitToTicket(id, SocketEvents.TICKET_UPDATED, serializeTicket(fresh, principal, true, false))
+  emitToTicketAudience(fresh, SocketEvents.TICKET_UPDATED, serializeTicket(fresh, principal, true, false))
   return { status: 200, body: { watchers: serialized.watchers } }
 }
 

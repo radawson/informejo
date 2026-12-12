@@ -114,6 +114,8 @@ export type ParsedTicketList = {
   requesterEmail?: string
   watcherEmail?: string
   query?: string
+  unassigned: boolean
+  assigned: boolean
 }
 
 function readInt(value: string | null): number | null | typeof NaN {
@@ -163,6 +165,8 @@ export function parseTicketListParams(
   const watcher = firstParam(searchParams, ['watcher', 'watcherId'])
   const query = firstParam(searchParams, ['q', 'query', 'search'])
   const assignedToMe = searchParams.get('assignedToMe') === 'true'
+  const unassigned = searchParams.get('unassigned') === 'true'
+  const assigned = searchParams.get('assigned') === 'true'
 
   return {
     ok: true,
@@ -182,6 +186,8 @@ export function parseTicketListParams(
       requesterEmail: searchParams.get('requesterEmail') || undefined,
       watcherEmail: searchParams.get('watcherEmail') || undefined,
       query: query || undefined,
+      unassigned,
+      assigned: assigned && !unassigned,
     },
   }
 }
@@ -209,6 +215,8 @@ export function buildTicketWhere(
 
   if (list.assigneeMe) where.assignedToId = principal.id
   else if (resolved.assigneeId || list.assigneeId) where.assignedToId = resolved.assigneeId || list.assigneeId
+  else if (list.unassigned) where.assignedToId = null
+  else if (list.assigned) where.assignedToId = { not: null }
 
   if (list.requesterMe) where.createdById = principal.id
   else if (resolved.requesterId || list.requesterId) where.createdById = resolved.requesterId || list.requesterId
@@ -223,6 +231,9 @@ export function buildTicketWhere(
         { description: { contains: list.query, mode: 'insensitive' } },
         { externalRef: { contains: list.query, mode: 'insensitive' } },
         { source: { contains: list.query, mode: 'insensitive' } },
+        { createdBy: { name: { contains: list.query, mode: 'insensitive' } } },
+        { createdBy: { email: { contains: list.query, mode: 'insensitive' } } },
+        { assignedTo: { name: { contains: list.query, mode: 'insensitive' } } },
       ],
     })
   }

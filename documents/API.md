@@ -42,7 +42,7 @@ The response includes `apiKey` once. Later `GET /api/admin/api-keys` returns onl
 BASE=https://ticket.techopsgroup.com
 ```
 
-List and filter. `limit` defaults to 100 and caps at 1000. Also accepts `offset` or `page`, `status`, `priority`, `assignee` / `assignedToId` / `assigneeEmail`, `requester` / `createdById` / `requesterEmail`, `watcher` / `watcherId` / `watcherEmail`, and `q` / `query` / `search`. Use `me` for the caller.
+List and filter. `limit` defaults to 100 and caps at 1000. Also accepts `offset` or `page`, `status`, `priority`, `assignee` / `assignedToId` / `assigneeEmail`, `unassigned=true`, `assigned=true`, `requester` / `createdById` / `requesterEmail`, `watcher` / `watcherId` / `watcherEmail`, and `q` / `query` / `search`. Use `me` for the caller. Filters run in the database before pagination. API-only accounts cannot submit or open anonymous magic links.
 
 ```bash
 curl -s "$BASE/api/tickets?status=OPEN&priority=HIGH&q=vpn&limit=50" \

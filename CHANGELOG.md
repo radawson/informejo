@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Ticket update mail is sent only when status, priority, title, description, assignee, or the resolution note changes
 - Scoped API keys cannot list the user directory
 - Internal notes are left out of shared ticket socket events
+- API-only accounts cannot use anonymous submission or magic links
+- Ticket lists and the unassigned dashboard query the database instead of the newest 1,000 rows
+- Real-time ticket events go only to admins and people on the ticket, and a removed watcher is dropped from the room
+- Guest magic-link replies email ticket watchers
 
 ## [1.1.1]
 

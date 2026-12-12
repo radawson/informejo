@@ -27,6 +27,8 @@ jest.mock('@/lib/email', () => ({
 jest.mock('@/lib/socketio-server', () => ({
   emitToAll: jest.fn(),
   emitToTicket: jest.fn(),
+  emitToTicketAudience: jest.fn(),
+  revokeTicketSocket: jest.fn(),
   SocketEvents: {
     TICKET_CREATED: 'ticket:created',
     TICKET_UPDATED: 'ticket:updated',
@@ -38,7 +40,7 @@ jest.mock('@/lib/socketio-server', () => ({
 import { Role } from '@/generated/prisma/client'
 import { prisma } from './prisma'
 import { sendNewCommentEmail, sendTicketStatusUpdateEmail, sendTicketUpdatedEmail, sendWatcherAddedEmail } from './email'
-import { emitToAll, emitToTicket } from './socketio-server'
+import { emitToTicket, emitToTicketAudience } from './socketio-server'
 import type { Principal } from './api-auth'
 import { addComment, createTicket, getTicket, updateTicket } from './tickets-api'
 
@@ -267,10 +269,14 @@ it('skips watcher mail for metadata-only updates and keeps internal notes off th
   expect(renamed.status).toBe(200)
   const httpComments = (renamed.body as { comments: { id: string }[] }).comments.map((comment) => comment.id)
   expect(httpComments).toEqual(expect.arrayContaining(['c-secret', 'c-public']))
-  const broadcast = (emitToAll as jest.Mock).mock.calls.find((call) => call[0] === 'ticket:updated')?.[1]
+  const broadcast = (emitToTicketAudience as jest.Mock).mock.calls.find((call) => call[1] === 'ticket:updated')?.[2]
   expect(broadcast.comments.map((comment: { id: string }) => comment.id)).toEqual(['c-public'])
   expect(JSON.stringify(broadcast)).not.toContain('secret note')
-  expect(emitToTicket).toHaveBeenCalledWith('ticket-1', 'ticket:updated', broadcast)
+  expect(emitToTicketAudience).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 'ticket-1' }),
+    'ticket:updated',
+    broadcast
+  )
 
   const internal = await addComment(admin, 'ticket-1', { content: 'secret note', isInternal: true })
   expect(internal.status).toBe(201)

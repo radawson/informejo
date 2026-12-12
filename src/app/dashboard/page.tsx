@@ -29,7 +29,7 @@ export default function DashboardPage() {
     try {
       const [statsRes, ticketsRes, versionRes] = await Promise.all([
         fetch('/api/stats'),
-        fetch('/api/tickets?limit=1000'),
+        fetch('/api/tickets?limit=5'),
         fetch('/api/version'),
       ])
 

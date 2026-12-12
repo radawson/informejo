@@ -5,7 +5,7 @@ import { ensureSystemUser, SYSTEM_USER_EMAIL } from '@/lib/system-user'
 import { resolveNextFireAt } from '@/lib/recurrence'
 import { SCHEDULE_RUN_LOCK_KEY } from '@/lib/schedule-lock'
 import { sendNewTicketNotificationToAdmins } from '@/lib/email'
-import { emitToAll, SocketEvents } from '@/lib/socketio-server'
+import { emitToTicketAudience, SocketEvents } from '@/lib/socketio-server'
 
 export async function runDueSchedules() {
   const systemUser = await ensureSystemUser()
@@ -146,7 +146,7 @@ export async function runDueSchedules() {
     } catch (error) {
       console.error('[scheduler] Failed to email admins for ticket', ticket.id, error)
     }
-    emitToAll(SocketEvents.TICKET_CREATED, ticket)
+    emitToTicketAudience(ticket, SocketEvents.TICKET_CREATED, ticket)
   }
 
   return { created: createdTickets.length }

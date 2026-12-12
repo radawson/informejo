@@ -47,6 +47,7 @@ export async function GET(
               id: true,
               magicToken: true,
               magicTokenExp: true,
+              isApiOnly: true,
             },
           },
         },
@@ -72,6 +73,7 @@ export async function GET(
       // This handles collisions gracefully
       let foundTicket = null
       for (const ticket of filteredTickets) {
+        if (ticket.createdBy.isApiOnly) continue
         if (ticket.createdBy.magicToken && ticket.createdBy.magicTokenExp) {
           // Check if token is not expired
           if (ticket.createdBy.magicTokenExp >= new Date()) {

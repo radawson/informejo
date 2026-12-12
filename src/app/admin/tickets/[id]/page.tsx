@@ -132,12 +132,20 @@ export default function AdminTicketDetailPage() {
       }
     })
 
+    socket.on('ticket:access-revoked', (data: { id: string }) => {
+      if (data.id === params.id) {
+        toast.error('You no longer have access to this ticket')
+        router.push('/admin/tickets')
+      }
+    })
+
     return () => {
       socket.emit('leave-ticket', params.id)
       socket.off('ticket:updated')
       socket.off('ticket:deleted')
       socket.off('comment:added')
       socket.off('attachment:added')
+      socket.off('ticket:access-revoked')
     }
   }, [socket, params.id])
 
